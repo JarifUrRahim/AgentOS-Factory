@@ -1,0 +1,3 @@
+# Demo job — vertical slices, one builder run per stage.
+S1 | Service answers /health with 200 and a version string | pytest tests/test_health.py -q -> 2 passed | app/health.py, tests/test_health.py
+S2 | Users can log in with email and password | pytest tests/test_login.py -q -> 4 passed | app/auth/, tests/test_login.py | S1

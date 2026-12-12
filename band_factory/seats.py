@@ -25,6 +25,7 @@ import json
 import logging
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -33,7 +34,9 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from band import Agent, configure_logging
 from band.adapters.langgraph import LangGraphAdapter
 
+from band_factory.conductor import Conductor, RulePlanner
 from band_factory.protocol import strip_mentions
+from band_factory.stages import Board
 
 configure_logging(logging.INFO)
 
@@ -122,8 +125,45 @@ def build_graph_factory(seat_name: str):
     return graph_factory
 
 
-async def run_seat(config_key: str, seat_name: str) -> None:
-    adapter = LangGraphAdapter(graph_factory=build_graph_factory(seat_name))
+def build_conductor_factory(job_file: str, ledger: str):
+    """The Conductor seat: one room message -> one decision from the Board."""
+
+    checkpointer = InMemorySaver()
+    job = open(job_file, encoding="utf-8").read()
+    conductor = Conductor(Board(RulePlanner().plan(job), ledger_path=Path(ledger)))
+
+    def graph_factory(band_tools: list[Any]):
+        send_message = next(t for t in band_tools if t.name == "band_send_message")
+
+        async def decide(state: MessagesState) -> dict[str, list[Any]]:
+            inbound = parse_turn(str(state["messages"][-1].content)) if state["messages"] else []
+            if not inbound:
+                return {"messages": []}
+            msg = inbound[-1]
+            decision = conductor.handle(msg.content)
+            log.info("conductor decision done=%s", decision.done)
+            await send_message.ainvoke(
+                {"content": decision.text, "mentions": [msg.sender_id]}
+            )
+            return {"messages": []}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("decide", decide)
+        graph.add_edge(START, "decide")
+        graph.add_edge("decide", END)
+        return graph.compile(checkpointer=checkpointer)
+
+    return graph_factory
+
+
+async def run_seat(config_key: str, seat_name: str, *, job_file: str | None = None,
+                   ledger: str | None = None) -> None:
+    factory = (
+        build_conductor_factory(job_file, ledger)
+        if job_file
+        else build_graph_factory(seat_name)
+    )
+    adapter = LangGraphAdapter(graph_factory=factory)
     agent = Agent.from_config(config_key, adapter=adapter)
     await agent.run()
 
@@ -132,9 +172,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run one Band Factory seat.")
     parser.add_argument("config_key", help="top-level key in agent_config.yaml")
     parser.add_argument("--name", default=None, help="seat name shown in replies")
+    parser.add_argument("--job", default=None, help="job file: run as the Conductor")
+    parser.add_argument("--ledger", default="LEDGER.jsonl", help="ledger path for the Conductor")
     args = parser.parse_args()
     seat_name = args.name or args.config_key.capitalize()
-    asyncio.run(run_seat(args.config_key, seat_name))
+    asyncio.run(
+        run_seat(args.config_key, seat_name, job_file=args.job, ledger=args.ledger)
+    )
 
 
 if __name__ == "__main__":
