@@ -81,16 +81,38 @@ class Action:
 
     @classmethod
     def parse(cls, text: str) -> "Action":
-        """Find the last JSON object in a model reply that carries a `tool`."""
-        candidates = re.findall(r"\{.*?\}", text, re.DOTALL)
-        for chunk in reversed(candidates):
+        """Find the last JSON object in a model reply that carries a `tool`.
+
+        Models answer in three shapes: the bare object, a fenced ```json block,
+        or prose wrapped around an object. A nested object (a `write` whose
+        content happens to contain braces) breaks a naive non-greedy regex, so
+        the fallback decodes from every `{` with `raw_decode` and keeps the last
+        object that parses and names a tool.
+        """
+        fenced = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+        candidates = fenced + re.findall(r"\{.*?\}", text, re.DOTALL)
+        found: dict | None = None
+        for chunk in candidates:
             try:
                 data = json.loads(chunk)
             except json.JSONDecodeError:
                 continue
             if isinstance(data, dict) and "tool" in data:
-                return cls(str(data["tool"]).lower(), {k: v for k, v in data.items() if k != "tool"})
-        raise ExecError("no JSON action in the reply")
+                found = data
+        if found is None:
+            decoder = json.JSONDecoder()
+            for i, ch in enumerate(text):
+                if ch != "{":
+                    continue
+                try:
+                    data, _ = decoder.raw_decode(text[i:])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(data, dict) and "tool" in data:
+                    found = data
+        if found is None:
+            raise ExecError("no JSON action in the reply")
+        return cls(str(found["tool"]).lower(), {k: v for k, v in found.items() if k != "tool"})
 
 
 @dataclass
@@ -145,13 +167,23 @@ class Executor:
         steps: list[Step] = []
         last_signature: str | None = None
         repeats = 0
+        parse_failures = 0
 
         for n in range(1, self.max_steps + 1):
             prompt = self._prompt(ticket, transcript)
             try:
                 action = Action.parse(self.complete(prompt))
             except ExecError as exc:
-                return ExecResult(ticket.stage, False, f"BLOCKED: {exc}", steps, blocked=True)
+                parse_failures += 1
+                if parse_failures > 2:  # three chances, then the ticket is honestly blocked
+                    return ExecResult(ticket.stage, False, f"BLOCKED: {exc}", steps, blocked=True)
+                transcript.append(
+                    f"[{n}] parser: {exc}. Nothing was executed. Reply with EXACTLY one "
+                    'JSON object such as {"tool": "read", "path": "app/store.py"} and no prose.'
+                )
+                steps.append(Step(n, "parse", {}, transcript[-1]))
+                continue
+            parse_failures = 0
 
             signature = json.dumps([action.tool, action.args], sort_keys=True)
             repeats = repeats + 1 if signature == last_signature else 0

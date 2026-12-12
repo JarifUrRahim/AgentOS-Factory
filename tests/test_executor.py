@@ -125,3 +125,31 @@ def test_read_missing_file(tmp_path: Path):
                                          {"tool": "done", "summary": "x"}))
     result = executor.run(ticket())
     assert result.steps[0].observation.startswith("no such file")
+
+
+def test_action_parse_survives_fences_nesting_and_prose():
+    from band_factory.executor import Action
+
+    fenced = 'Here you go:\n```json\n{"tool": "read", "path": "a.py"}\n```'
+    assert Action.parse(fenced).tool == "read"
+    nested = 'Sure {"tool": "write", "path": "a.py", "content": "d = {1: 2}\\n"}'
+    assert Action.parse(nested).args["content"] == "d = {1: 2}\n"
+    prose = 'I will now write the file. {"tool": "list", "path": "."} Done.'
+    assert Action.parse(prose).args["path"] == "."
+
+
+def test_a_prose_reply_gets_a_nudge_instead_of_a_block(tmp_path: Path):
+    from band_factory.executor import Executor
+    from band_factory.protocol import Ticket
+
+    replies = iter([
+        "I think the best next step is to read the test file first.",
+        '{"tool": "write", "path": "ok.txt", "content": "hi"}',
+        '{"tool": "done", "summary": "wrote ok.txt"}',
+    ])
+    ex = Executor(tmp_path, lambda _p: next(replies))
+    ticket = Ticket("S1", 1, "create ok.txt", "cat ok.txt -> hi", "stage/s1", ".")
+    result = ex.run(ticket)
+    assert result.done and not result.blocked
+    assert (tmp_path / "ok.txt").read_text() == "hi"
+    assert any("parser:" in step.observation for step in result.steps)
