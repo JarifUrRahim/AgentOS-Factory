@@ -45,9 +45,10 @@ class Decision:
 
 
 class Conductor:
-    def __init__(self, board: Board, *, merged_marker: str = "HEAD"):
+    def __init__(self, board: Board, *, merged_marker: str = "HEAD", worktrees=None):
         self.board = board
         self.merged_marker = merged_marker
+        self.worktrees = worktrees
 
     # -- room-facing -----------------------------------------------------
     def handle(self, message: str) -> Decision:
@@ -89,8 +90,19 @@ class Conductor:
 
         # PASS
         stage = self.board.stages[verdict.stage]
-        self.board.merge(stage.id, stage.commit or self.merged_marker)
-        return self.dispatch_next(f"{stage.id} merged at {stage.commit or self.merged_marker}.")
+        merged_at = self.merged_marker
+        if self.worktrees is not None:
+            try:
+                merged_at = self.worktrees.merge_stage(stage.id)[:7]
+            except Exception as exc:  # noqa: BLE001 - a conflicted merge is a decision, not a crash
+                return Decision(
+                    f"@architect RE-PLAN {stage.id}: the merge of stage/{stage.id.lower()} "
+                    f"conflicted ({str(exc)[:200]}). Split the stage or rebase it."
+                )
+        else:
+            merged_at = (stage.commit or merged_at)[:7]
+        self.board.merge(stage.id, merged_at)
+        return self.dispatch_next(f"{stage.id} merged at {merged_at}.")
 
     # -- planning --------------------------------------------------------
     def dispatch_next(self, prefix: str = "") -> Decision:

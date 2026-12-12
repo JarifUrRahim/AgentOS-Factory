@@ -75,6 +75,23 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    from band_factory.dryrun import DryRun
+
+    if args.provider == "cohere":
+        complete = cohere_complete(args.model or "command-a-03-2025")
+    else:
+        complete = openai_complete(args.model or "gpt-5.5")
+    run = DryRun(Path(args.repo), Path(args.job), Path(args.run_dir), complete,
+                 merge=not args.no_merge)
+    for msg in run.run():
+        print(f"\n=== {msg.sender} ===\n{msg.text.strip()}")
+    transcript, report = run.write()
+    print(f"\ntranscript: {transcript}\nreplay: {report}")
+    print(f"board: {run.board.summary()}")
+    return 0 if all(s == "MERGED" for s in run.board.summary().values()) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="band_factory", description="AgentOS Factory CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -100,6 +117,15 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("ledger")
     r.add_argument("--markdown", default=None)
     r.set_defaults(func=cmd_replay)
+
+    d = sub.add_parser("demo", help="rehearse the whole factory offline, seats and all")
+    d.add_argument("--repo", required=True, help="the repository the factory works on")
+    d.add_argument("--job", required=True)
+    d.add_argument("--run-dir", default="runs/demo")
+    d.add_argument("--provider", choices=["openai", "cohere"], default="cohere")
+    d.add_argument("--model", default=None)
+    d.add_argument("--no-merge", action="store_true", help="leave stage branches unmerged")
+    d.set_defaults(func=cmd_demo)
     return parser
 
 

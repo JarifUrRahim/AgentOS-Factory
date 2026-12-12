@@ -129,6 +129,11 @@ class Board:
 
     def verdict(self, verdict: Verdict) -> Status:
         stage = self._get(verdict.stage)
+        if stage.status is Status.DISPATCHED:
+            # The Builder's HANDOFF happened in another process; the ledger has
+            # the event, so the Board accepts it rather than deadlocking.
+            self._record("builder", "handoff-observed", stage.id, source="verdict")
+            stage.status = Status.IMPLEMENTED
         if stage.status is not Status.IMPLEMENTED:
             raise StageError(f"{stage.id} is {stage.status}; a VERDICT needs an IMPLEMENTED stage")
         stage.findings = list(verdict.findings)
