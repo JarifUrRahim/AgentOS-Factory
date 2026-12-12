@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from band_factory.protocol import (
@@ -93,7 +95,8 @@ def test_verdict_fail_round_trip():
         next_step="@builder fix 1 and 2, then re-submit HANDOFF.",
     )
     parsed = Verdict.parse(verdict.render())
-    assert parsed == verdict
+    # the mention in Next is a routing hint, not content: it is stripped on parse
+    assert parsed == replace(verdict, next_step="fix 1 and 2, then re-submit HANDOFF.")
 
 
 def test_verdict_fail_requires_a_blocker():
@@ -136,3 +139,11 @@ def test_parse_any_dispatches_on_keyword():
     )
     with pytest.raises(ProtocolError, match="none of"):
         parse_any("just chatting")
+
+
+def test_bind_prepends_every_mention_chip_and_the_contract_still_parses():
+    """BAND puts the mentioned participants in front of the body, so a TICKET
+    arrives as '@Jarif Ur Rahim @Builder Board is ready.\n\n@builder TICKET S1 ...'."""
+    t = Ticket("S1", 1, "health", "pytest -q -> 2 passed", "stage/s1", "app/")
+    delivered = "@Jarif Ur Rahim @Builder Board is ready.\n\n" + t.render()
+    assert Ticket.parse(delivered) == t

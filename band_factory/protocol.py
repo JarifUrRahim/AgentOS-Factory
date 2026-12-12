@@ -27,6 +27,20 @@ def strip_mentions(text: str) -> str:
     return _MENTION.sub("", text, count=1).strip()
 
 
+_MENTION_ANY = re.compile(r"@[\w.-]+(?:/[\w.-]+)?")
+
+
+def clean(text: str) -> str:
+    """Remove every @mention token, wherever BAND put the chips.
+
+    The platform prepends the mentioned participants to the message body, so a
+    message that starts with `@Jarif Ur Rahim @Builder` would otherwise push
+    `TICKET` off the start of its line and break the contract.
+    """
+    text = _MENTION_ANY.sub(" ", text)
+    return "\n".join(line.strip() for line in text.splitlines())
+
+
 def _lines(body: str) -> list[str]:
     return [ln.rstrip() for ln in body.strip().splitlines() if ln.strip()]
 
@@ -132,7 +146,7 @@ class Ticket:
 
     @classmethod
     def parse(cls, text: str) -> "Ticket":
-        body = strip_mentions(text)
+        body = clean(text)
         m = re.search(rf"^{Kind.TICKET}\s+(\S+)\s*/\s*attempt\s+(\d+)", body, re.MULTILINE)
         if not m:
             raise ProtocolError("not a TICKET: expected 'TICKET <stage> / attempt <n>'")
@@ -198,7 +212,7 @@ class Handoff:
 
     @classmethod
     def parse(cls, text: str) -> "Handoff":
-        body = strip_mentions(text)
+        body = clean(text)
         m = re.search(rf"^{Kind.HANDOFF}\s+(\S+)", body, re.MULTILINE)
         if not m:
             raise ProtocolError("not a HANDOFF: expected 'HANDOFF <stage>'")
@@ -284,7 +298,7 @@ class Verdict:
 
     @classmethod
     def parse(cls, text: str) -> "Verdict":
-        body = strip_mentions(text)
+        body = clean(text)
         m = re.search(
             rf"^{Kind.VERDICT}\s+(\S+)\s*:\s*(PASS|FAIL)", body, re.MULTILINE | re.IGNORECASE
         )
@@ -336,7 +350,7 @@ class StateUpdate:
 
     @classmethod
     def parse(cls, text: str) -> "StateUpdate":
-        body = strip_mentions(text)
+        body = clean(text)
         m = re.search(rf"^{Kind.STATE}\s+after\s+(\S+)", body, re.MULTILINE)
         if not m:
             raise ProtocolError("not a STATE: expected 'STATE after <stage>'")
@@ -362,7 +376,7 @@ Message = Ticket | Handoff | Verdict | StateUpdate
 
 def parse_any(text: str) -> Message:
     """Parse whichever contract the message is, by its first keyword."""
-    body = strip_mentions(text)
+    body = clean(text)
     if re.search(rf"^{Kind.TICKET}\b", body, re.MULTILINE):
         return Ticket.parse(body)
     if re.search(rf"^{Kind.HANDOFF}\b", body, re.MULTILINE):
