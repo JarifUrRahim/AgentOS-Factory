@@ -78,7 +78,11 @@ def cmd_replay(args: argparse.Namespace) -> int:
 def cmd_demo(args: argparse.Namespace) -> int:
     from band_factory.dryrun import DryRun
 
-    if args.provider == "cohere":
+    if args.provider == "manus":
+        from band_factory.planner_llm import manus_complete
+
+        complete = manus_complete(args.model or "gpt-6-sol", effort=args.effort)
+    elif args.provider == "cohere":
         complete = cohere_complete(args.model or "command-a-03-2025")
     else:
         complete = openai_complete(args.model or "gpt-5.5")
@@ -122,8 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--repo", required=True, help="the repository the factory works on")
     d.add_argument("--job", required=True)
     d.add_argument("--run-dir", default="runs/demo")
-    d.add_argument("--provider", choices=["openai", "cohere"], default="cohere")
+    d.add_argument("--provider", choices=["manus", "openai", "cohere"], default="manus")
     d.add_argument("--model", default=None)
+    d.add_argument("--effort", default="low", help="reasoning effort for the Manus backend")
     d.add_argument("--no-merge", action="store_true", help="leave stage branches unmerged")
     d.set_defaults(func=cmd_demo)
     return parser

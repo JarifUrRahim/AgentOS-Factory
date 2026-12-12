@@ -27,6 +27,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from band_factory.gatekeeper import GateError, split_acceptance
 from band_factory.stages import Stage
@@ -213,11 +214,54 @@ def cohere_complete(model: str = "command-a-03-2025", *, timeout_s: int = 120) -
 
 
 def default_complete() -> Callable[[str], str]:
-    """Pick a backend from the environment: OpenAI-compatible first, then Cohere."""
+    """Pick a backend from the environment: Manus, OpenAI-compatible, then Cohere.
+
+    FACTORY_MODEL selects the model for whichever backend is chosen; on the
+    Manus runtime `manus_complete` is the one that actually has credits and a
+    frontier coding model behind it.
+    """
     import os
 
+    if os.environ.get("FACTORY_BACKEND", "manus") == "manus" and _manus_available():
+        return manus_complete(
+            os.environ.get("FACTORY_MODEL", "gpt-6-sol"),
+            effort=os.environ.get("FACTORY_EFFORT", "low"),
+        )
     if os.environ.get("OPENAI_API_KEY"):
-        return openai_complete(os.environ.get("PLANNER_MODEL", "gpt-5.5"))
+        return openai_complete(os.environ.get("FACTORY_MODEL", "gpt-5.5"))
     if os.environ.get("COHERE_API_KEY"):
-        return cohere_complete(os.environ.get("PLANNER_MODEL", "command-a-03-2025"))
+        return cohere_complete(os.environ.get("FACTORY_MODEL", "command-a-03-2025"))
     raise PlanError("no planner backend: set OPENAI_API_KEY or COHERE_API_KEY")
+
+
+BRIDGE = Path(__file__).resolve().parent.parent / "tools" / "manus_llm.mjs"
+
+
+def _manus_available() -> bool:
+    import shutil
+
+    return shutil.which("manus-node") is not None and BRIDGE.exists()
+
+
+def manus_complete(model: str = "gpt-6-sol", *, effort: str = "low",
+                   max_tokens: int = 3000, timeout_s: int = 300) -> Callable[[str], str]:
+    """A `complete` function backed by Manus's built-in LLM proxy.
+
+    The proxy is reached through `manus-node` (the bridge script carries the
+    model and effort), so a seat can run on a frontier coding model without
+    owning a provider key. The prompt goes in on stdin and the reply comes out
+    on stdout, which keeps very long prompts away from argv limits.
+    """
+
+    def complete(prompt: str) -> str:
+        import subprocess
+
+        proc = subprocess.run(
+            ["manus-node", str(BRIDGE), model, effort, str(max_tokens)],
+            input=prompt, capture_output=True, text=True, timeout=timeout_s,
+        )
+        if proc.returncode != 0:
+            raise PlanError(f"manus bridge failed: {proc.stderr.strip()[:300]}")
+        return proc.stdout
+
+    return complete

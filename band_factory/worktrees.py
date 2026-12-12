@@ -54,6 +54,9 @@ class Worktrees:
                 raise WorktreeError(f"{path} already exists")
             return path
         exists = _git(self.repo, "rev-parse", "--verify", branch, check=False)
+        # A directory removed by hand leaves a registration behind; prune it so
+        # a resumed run never dies on git's own bookkeeping.
+        _git(self.repo, "worktree", "prune", check=False)
         if exists:
             _git(self.repo, "worktree", "add", str(path), branch)
         else:

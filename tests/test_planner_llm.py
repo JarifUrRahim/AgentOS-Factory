@@ -116,17 +116,29 @@ def test_prompt_carries_the_job():
 
 
 def test_default_complete_requires_a_key(monkeypatch):
-    from band_factory.planner_llm import default_complete
+    from band_factory import planner_llm
 
+    monkeypatch.setenv("FACTORY_BACKEND", "cohere")
+    monkeypatch.setattr(planner_llm, "_manus_available", lambda: False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("COHERE_API_KEY", raising=False)
     with pytest.raises(PlanError, match="no planner backend"):
-        default_complete()
+        planner_llm.default_complete()
+
+
+def test_default_complete_prefers_manus_when_the_runtime_is_there(monkeypatch):
+    from band_factory import planner_llm
+
+    monkeypatch.setenv("FACTORY_BACKEND", "manus")
+    monkeypatch.setattr(planner_llm, "_manus_available", lambda: True)
+    complete = planner_llm.default_complete()
+    assert complete.__qualname__.startswith("manus_complete")
 
 
 def test_default_complete_prefers_openai(monkeypatch):
     from band_factory.planner_llm import default_complete
 
+    monkeypatch.setenv("FACTORY_BACKEND", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("COHERE_API_KEY", "co-test")
     assert callable(default_complete())
