@@ -46,9 +46,16 @@ def test_handoff_requires_dispatch():
         board.handoff("S1", "3f2a91c")
 
 
-def test_verdict_requires_implementation():
+def test_a_verdict_after_an_unseen_handoff_is_accepted():
+    # The Builder runs in another process; its HANDOFF is in the ledger, not in
+    # this Board's memory. The Board accepts the event instead of deadlocking.
     board = make_board()
     board.dispatch("S1")
+    assert board.verdict(verdict("S1", Outcome.PASS)) is Status.VERIFIED
+
+
+def test_a_verdict_for_a_pending_stage_is_an_error():
+    board = make_board()
     with pytest.raises(StageError, match="needs an IMPLEMENTED stage"):
         board.verdict(verdict("S1", Outcome.PASS))
 
