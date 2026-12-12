@@ -113,3 +113,12 @@ def test_the_conductor_answers_out_of_order_messages_instead_of_crashing():
     decision = conductor.handle(Verdict("S1", Outcome.PASS, ["checked"],
                                         [], "yes").render())
     assert "out of order" in decision.text
+
+
+def test_the_conductor_says_nothing_about_a_handoff():
+    from band_factory.conductor import Conductor
+    from band_factory.protocol import Handoff
+
+    conductor = Conductor(make_board())
+    h = Handoff("S1", "3f2a91c", ["app/x.py"], ["$ pytest -q"], "gate.json")
+    assert conductor.handle(h.render()).text == ""

@@ -45,10 +45,33 @@ class Decision:
 
 
 class Conductor:
-    def __init__(self, board: Board, *, merged_marker: str = "HEAD", worktrees=None):
+    def __init__(self, board: Board, *, merged_marker: str = "HEAD", worktrees=None,
+                 planner: Planner | None = None):
         self.board = board
         self.merged_marker = merged_marker
         self.worktrees = worktrees
+        self.planner = planner
+
+    # -- a free-form request ---------------------------------------------
+    def start_job(self, text: str) -> Decision:
+        """A human typed a task instead of RUN: plan it and dispatch stage one.
+
+        This is what makes the factory usable by someone who has never seen a
+        job file: the request itself becomes the plan.
+        """
+        if self.planner is None:
+            return Decision("Conductor: no planner is wired, so I cannot plan that. Send RUN.")
+        from band_factory.planner_llm import PlanError
+
+        try:
+            stages = self.planner.plan(text)
+        except (PlanError, ValueError) as exc:
+            return Decision(f"Conductor: I could not turn that into stages — {exc}")
+        self.board = Board(stages, ledger_path=self.board.ledger_path)
+        plan = "\n".join(f"  {s.id}: {s.title} -> {s.acceptance_test}" for s in stages)
+        return self.dispatch_next(
+            f"Planned {len(stages)} stage(s) from your request:\n{plan}\n"
+        )
 
     # -- room-facing -----------------------------------------------------
     def handle(self, message: str) -> Decision:
@@ -78,7 +101,8 @@ class Conductor:
             return self.on_verdict(parsed)
         if isinstance(parsed, StateUpdate):
             return Decision(self.state_report(parsed.after_stage))
-        return Decision("Conductor: nothing to do with that message yet.")
+        # A HANDOFF belongs to the Verifier; the Conductor stays out of the way.
+        return Decision("")
 
     def on_verdict(self, verdict: Verdict) -> Decision:
         status = self.board.verdict(verdict)

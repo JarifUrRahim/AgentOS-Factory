@@ -179,6 +179,6 @@ class Verifier:
                 else "Builder repairs with a new attempt"
             ),
         )
-        record(self.ledger, "verifier", "verdict", stage, outcome=outcome.value,
+        record(self.ledger, "verifier", "review", stage, outcome=outcome.value,
                findings=[f.render() for f in findings][:6])
         return Review(verdict=verdict, evidence=evidence, diff="")

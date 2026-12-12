@@ -194,9 +194,12 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
     job = open(job_file, encoding="utf-8").read()
     from band_factory.worktrees import Worktrees
 
+    from band_factory.planner_llm import LLMPlanner
+
     conductor = Conductor(
         Board(RulePlanner().plan(job), ledger_path=Path(ledger)),
         worktrees=Worktrees(Path(repo).resolve()) if repo else None,
+        planner=LLMPlanner(default_complete(), fallback=None),
     )
     seat_ids = load_seat_ids(config_path)
     seen = Seen()
@@ -218,15 +221,18 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
                 protocol = True
             except ProtocolError:
                 protocol = False
-            if not protocol and not command:
+            if is_seat(msg, seat_ids):
                 # A seat answering chatter is how two agents talk forever.
-                log.info("conductor stays silent: not a protocol message from %s", msg.sender_id)
+                log.info("conductor stays silent: non-protocol message from a seat")
                 return {"messages": []}
-            if command and is_seat(msg, seat_ids):
-                log.info("conductor ignores RUN from a seat (%s)", msg.sender_id)
-                return {"messages": []}
-            decision = conductor.handle(msg.content)
+            if not protocol and not command:
+                # A human typed a task instead of RUN: plan it and start.
+                decision = conductor.start_job(strip_mentions(msg.content))
+            else:
+                decision = conductor.handle(msg.content)
             log.info("conductor decision done=%s", decision.done)
+            if not decision.text.strip():
+                return {"messages": []}
             await send_message.ainvoke(
                 {
                     "content": decision.text,

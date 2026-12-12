@@ -57,7 +57,7 @@ def test_green_gate_and_clean_review_is_a_pass(stage_repo, tmp_path):
     assert [f.severity for f in review.verdict.findings] == [Severity.RISK]
     assert review.verdict.clean_checkout.startswith("yes")
     assert Verdict.parse(review.verdict.render()) == review.verdict
-    assert '"action": "verdict"' in (tmp_path / "L.jsonl").read_text()
+    assert '"action": "review"' in (tmp_path / "L.jsonl").read_text()
 
 
 def test_model_blocker_is_a_fail(stage_repo, tmp_path):

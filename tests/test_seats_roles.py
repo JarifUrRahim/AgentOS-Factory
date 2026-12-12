@@ -141,3 +141,24 @@ def test_the_conductor_never_answers_chatter_or_a_seat_run(room: Path, tmp_path:
     asyncio.run(graph.ainvoke({"messages": [turn("human", "@conductor RUN")]},
                               config={"configurable": {"thread_id": "t"}}))
     assert "TICKET S1 / attempt 1" in send.calls[-1]["content"]
+
+
+def test_a_human_task_is_planned_and_dispatched(room: Path, tmp_path: Path):
+    job = tmp_path / "demo.job"
+    job.write_text("S1 | health | pytest -q -> 2 passed | app/\n")
+    planned = {}
+
+    class FakePlanner:
+        def plan(self, text):
+            from band_factory.stages import Stage
+
+            planned["text"] = text
+            return [Stage("S9", "add /ping", "pytest -q -> 1 passed", "app/")]
+
+    from band_factory.conductor import Conductor
+    from band_factory.stages import Board
+
+    conductor = Conductor(Board([], ledger_path=tmp_path / "L.jsonl"), planner=FakePlanner())
+    decision = conductor.start_job("please add a /ping endpoint")
+    assert planned["text"] == "please add a /ping endpoint"
+    assert "TICKET S9 / attempt 1" in decision.text
