@@ -33,6 +33,8 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from band import Agent, configure_logging
 from band.adapters.langgraph import LangGraphAdapter
 
+from band_factory.protocol import strip_mentions
+
 configure_logging(logging.INFO)
 
 log = logging.getLogger("band_factory")
@@ -100,7 +102,8 @@ def build_graph_factory(seat_name: str):
             msg = inbound[-1]
             log.info("seat=%s from=%s(%s) text=%r", seat_name, msg.sender_name, msg.sender_id, msg.content[:200])
 
-            answer = f"ACK {seat_name} — seat is online and listening. Echo: {msg.content[:160]}"
+            heard = strip_mentions(msg.content)[:160]
+            answer = f"ACK {seat_name} — seat is online and listening. Echo: {heard}"
             try:
                 result = await send_message.ainvoke(
                     {"content": answer, "mentions": [msg.sender_id]}
