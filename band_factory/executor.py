@@ -1,0 +1,250 @@
+"""The Executor: the part of the Builder that actually touches files.
+
+A Builder seat is an LLM plus this loop. The model is not given a shell and a
+wish; it is given four tools and one worktree, and every action it takes is a
+JSON object that this module parses, checks and executes:
+
+    {"tool": "list",  "path": "app"}
+    {"tool": "read",  "path": "app/health.py"}
+    {"tool": "write", "path": "app/health.py", "content": "..."}
+    {"tool": "run",   "command": "pytest tests/test_health.py -q"}
+    {"tool": "done",  "summary": "added /health, two tests pass"}
+
+Why a JSON protocol instead of native tool calls: the same loop then works with
+any chat model (Cohere, an OpenAI-compatible proxy, a local vLLM) and every step
+is logged verbatim, which is what the ledger and the judges see.
+
+The loop is deliberately paranoid:
+
+* every path is resolved and must stay inside the worktree — `../../etc/passwd`
+  is refused, not sanitised;
+* `git push`, `git checkout`, `rm -rf /`, `sudo`, network fetches are refused;
+  the Builder commits through `worktrees.commit_all`, not through the model;
+* a step that does nothing new twice in a row ends the run instead of burning
+  the budget;
+* the run always ends with an `ExecResult`, never an exception, because the
+  Conductor needs a ticket answered even when the Builder failed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from band_factory.protocol import Ticket
+
+SYSTEM = """You are the Builder seat of a dark software factory. You work inside ONE git
+worktree and ONE ticket. You cannot see anything outside the worktree.
+
+Tools (reply with exactly one JSON object, nothing else):
+  {"tool": "list",  "path": "<dir>"}                     list a directory
+  {"tool": "read",  "path": "<file>"}                     read a file
+  {"tool": "write", "path": "<file>", "content": "<text>"} write a whole file
+  {"tool": "run",   "command": "<shell>"}                 run a command in the worktree
+  {"tool": "done",  "summary": "<one line>"}              finish: the work is committed next
+
+Rules:
+- Smallest change that makes the acceptance test pass, plus the test itself.
+- Never weaken, skip or delete a test to get green.
+- Stay inside the files in scope unless a new file is required for the ticket.
+- Run the acceptance command before you say done. Paste nothing, just run it.
+- If you are blocked, say done with a summary that starts with "BLOCKED:" and why.
+"""
+
+REFUSED = (
+    "git push",
+    "git checkout",
+    "git reset",
+    "git rebase",
+    "sudo",
+    "rm -rf /",
+    "curl ",
+    "wget ",
+    "ssh ",
+    "pip install",
+    "uv add",
+)
+
+
+class ExecError(RuntimeError):
+    """The loop cannot continue (bad action, escaping path, exhausted budget)."""
+
+
+@dataclass
+class Action:
+    tool: str
+    args: dict
+
+    @classmethod
+    def parse(cls, text: str) -> "Action":
+        """Find the last JSON object in a model reply that carries a `tool`."""
+        candidates = re.findall(r"\{.*?\}", text, re.DOTALL)
+        for chunk in reversed(candidates):
+            try:
+                data = json.loads(chunk)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict) and "tool" in data:
+                return cls(str(data["tool"]).lower(), {k: v for k, v in data.items() if k != "tool"})
+        raise ExecError("no JSON action in the reply")
+
+
+@dataclass
+class Step:
+    n: int
+    tool: str
+    args: dict
+    observation: str
+
+
+@dataclass
+class ExecResult:
+    ticket: str
+    done: bool
+    summary: str
+    steps: list[Step] = field(default_factory=list)
+    blocked: bool = False
+
+    @property
+    def commands(self) -> list[str]:
+        return [s.args.get("command", "") for s in self.steps if s.tool == "run"]
+
+    @property
+    def files_written(self) -> list[str]:
+        return [s.args.get("path", "") for s in self.steps if s.tool == "write"]
+
+    def transcript(self, limit: int = 12) -> list[str]:
+        return [f"[{s.n}] {s.tool} {s.args.get('path') or s.args.get('command', '')} -> "
+                f"{s.observation.splitlines()[0][:120] if s.observation else ''}"
+                for s in self.steps[-limit:]]
+
+
+def _safe_path(root: Path, raw: str) -> Path:
+    if not raw or raw.startswith("/") or raw.startswith("~"):
+        raise ExecError(f"path must be relative to the worktree: {raw!r}")
+    target = (root / raw).resolve()
+    if root.resolve() not in target.parents and target != root.resolve():
+        raise ExecError(f"path escapes the worktree: {raw!r}")
+    return target
+
+
+@dataclass
+class Executor:
+    worktree: Path
+    complete: Callable[[str], str]
+    max_steps: int = 24
+    command_timeout_s: int = 300
+    max_output_chars: int = 3000
+
+    def run(self, ticket: Ticket) -> ExecResult:
+        transcript: list[str] = []
+        steps: list[Step] = []
+        last_signature: str | None = None
+        repeats = 0
+
+        for n in range(1, self.max_steps + 1):
+            prompt = self._prompt(ticket, transcript)
+            try:
+                action = Action.parse(self.complete(prompt))
+            except ExecError as exc:
+                return ExecResult(ticket.stage, False, f"BLOCKED: {exc}", steps, blocked=True)
+
+            signature = json.dumps([action.tool, action.args], sort_keys=True)
+            repeats = repeats + 1 if signature == last_signature else 0
+            last_signature = signature
+            if repeats >= 2:
+                return ExecResult(
+                    ticket.stage, False, "BLOCKED: the model repeated the same action twice",
+                    steps, blocked=True,
+                )
+
+            if action.tool == "done":
+                summary = str(action.args.get("summary", "")).strip() or "done"
+                return ExecResult(
+                    ticket.stage, True, summary, steps, blocked=summary.upper().startswith("BLOCKED")
+                )
+
+            try:
+                observation = self._execute(action)
+            except ExecError as exc:
+                observation = f"REFUSED: {exc}"
+            step = Step(n, action.tool, action.args, observation)
+            steps.append(step)
+            transcript.append(f"[{n}] {action.tool} {action.args}\n-> {observation}")
+
+        return ExecResult(
+            ticket.stage, False, f"BLOCKED: budget of {self.max_steps} steps exhausted",
+            steps, blocked=True,
+        )
+
+    # -- tools -----------------------------------------------------------
+    def _execute(self, action: Action) -> str:
+        if action.tool == "list":
+            path = _safe_path(self.worktree, str(action.args.get("path", ".")))
+            if not path.is_dir():
+                return f"not a directory: {path.name}"
+            entries = sorted(p.name + ("/" if p.is_dir() else "") for p in path.iterdir()
+                             if p.name not in (".git", "__pycache__", ".venv"))
+            return "\n".join(entries[:80]) or "(empty)"
+
+        if action.tool == "read":
+            path = _safe_path(self.worktree, str(action.args.get("path", "")))
+            if not path.is_file():
+                return f"no such file: {path.name}"
+            return path.read_text(encoding="utf-8", errors="replace")[: self.max_output_chars]
+
+        if action.tool == "write":
+            path = _safe_path(self.worktree, str(action.args.get("path", "")))
+            content = str(action.args.get("content", ""))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+            return f"wrote {len(content)} chars to {path.relative_to(self.worktree)}"
+
+        if action.tool == "run":
+            command = str(action.args.get("command", "")).strip()
+            if not command:
+                raise ExecError("empty command")
+            low = command.lower()
+            for bad in REFUSED:
+                if bad in low:
+                    raise ExecError(f"command not allowed for a Builder: {bad.strip()!r}")
+            proc = subprocess.run(
+                command, shell=True, cwd=self.worktree, capture_output=True, text=True,
+                timeout=self.command_timeout_s,
+            )
+            output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            return f"exit {proc.returncode}\n{output[-self.max_output_chars:]}"
+
+        raise ExecError(f"unknown tool {action.tool!r}")
+
+    # -- prompt ----------------------------------------------------------
+    def _prompt(self, ticket: Ticket, transcript: list[str]) -> str:
+        tree = self._tree()
+        history = "\n\n".join(transcript[-10:]) or "(nothing yet)"
+        return (
+            f"{SYSTEM}\n\n"
+            f"TICKET {ticket.stage} / attempt {ticket.attempt}\n"
+            f"Goal: {ticket.goal}\n"
+            f"Acceptance test: {ticket.acceptance_test}\n"
+            f"Files in scope: {ticket.files_in_scope}\n"
+            f"Do not: {ticket.do_not}\n\n"
+            f"Worktree contents:\n{tree}\n\n"
+            f"What you have done so far:\n{history}\n\n"
+            "Reply with exactly one JSON action."
+        )
+
+    def _tree(self, limit: int = 60) -> str:
+        rows: list[str] = []
+        for path in sorted(self.worktree.rglob("*")):
+            rel = path.relative_to(self.worktree)
+            if any(part in (".git", "__pycache__", ".venv", "node_modules") for part in rel.parts):
+                continue
+            rows.append(str(rel) + ("/" if path.is_dir() else ""))
+            if len(rows) >= limit:
+                rows.append("...")
+                break
+        return "\n".join(rows) or "(empty repository)"

@@ -33,6 +33,27 @@ class StageError(RuntimeError):
     """An illegal transition: a seat tried to act out of order."""
 
 
+def record(ledger_path: Path | None, actor: str, action: str, stage_id: str, **detail) -> dict:
+    """Append one event to LEDGER.jsonl and return it.
+
+    Module-level so a seat that does not own the Board (Builder, Verifier,
+    Scribe) still writes to the same append-only evidence file.
+    """
+    event = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "actor": actor,
+        "action": action,
+        "stage": stage_id,
+        **detail,
+    }
+    if ledger_path:
+        path = Path(ledger_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+    return event
+
+
 class Status(StrEnum):
     PENDING = "PENDING"
     DISPATCHED = "DISPATCHED"
@@ -72,18 +93,8 @@ class Board:
         return self.stages[stage_id]
 
     def _record(self, actor: str, action: str, stage_id: str, **detail) -> None:
-        event = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "actor": actor,
-            "action": action,
-            "stage": stage_id,
-            **detail,
-        }
+        event = record(self.ledger_path, actor, action, stage_id, **detail)
         self.events.append(event)
-        if self.ledger_path:
-            self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.ledger_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(event, ensure_ascii=False) + "\n")
 
     def _deps_met(self, stage: Stage) -> bool:
         return all(self.stages[d].status is Status.MERGED for d in stage.depends_on if d in self.stages)
