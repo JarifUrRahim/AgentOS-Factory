@@ -190,17 +190,35 @@ def conductor_should_answer(content: str, from_seat: bool) -> bool:
 
 
 class Seen:
-    """Remember message ids: a re-delivered message must not restart the work."""
+    """Remember message ids: a re-delivered message must not restart the work.
 
-    def __init__(self, keep: int = 300):
+    With a path, the list survives a restart, so a seat that reconnects to a
+    room does not re-run work whose messages were already answered.
+    """
+
+    def __init__(self, keep: int = 300, path: Path | None = None):
         self.keep = keep
+        self.path = Path(path) if path else None
         self.ids: list[str] = []
+        if self.path and self.path.exists():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                loaded = []
+            if isinstance(loaded, list):
+                self.ids = [str(i) for i in loaded][-self.keep:]
 
     def fresh(self, message_id: str) -> bool:
         if not message_id or message_id in self.ids:
             return False
         self.ids.append(message_id)
         del self.ids[: -self.keep]
+        if self.path:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self.path.write_text(json.dumps(self.ids), encoding="utf-8")
+            except OSError:
+                pass  # a read-only ledger directory must not kill the seat
         return True
 
 
@@ -220,7 +238,7 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
         planner=LLMPlanner(default_complete(), fallback=None),
     )
     seat_ids = load_seat_ids(config_path)
-    seen = Seen()
+    seen = Seen(path=Path(ledger).parent / "seen-conductor.json")
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -287,7 +305,7 @@ def build_builder_factory(job_file: str, ledger: str, config_path: str | Path | 
 
     checkpointer = InMemorySaver()
     seat_ids = load_seat_ids(config_path)
-    seen = Seen()
+    seen = Seen(path=Path(ledger).parent / "seen-builder.json")
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -333,7 +351,7 @@ def build_verifier_factory(job_file: str, ledger: str, config_path: str | Path |
     checkpointer = InMemorySaver()
     seat_ids = load_seat_ids(config_path)
     tickets = job_tickets(job_file)
-    seen = Seen()
+    seen = Seen(path=Path(ledger).parent / "seen-verifier.json")
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -377,7 +395,7 @@ def build_scribe_factory(ledger: str, config_path: str | Path | None):
 
     checkpointer = InMemorySaver()
     seat_ids = load_seat_ids(config_path)
-    seen = Seen()
+    seen = Seen(path=Path(ledger).parent / "seen-scribe.json")
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")

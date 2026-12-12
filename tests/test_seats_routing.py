@@ -77,3 +77,17 @@ def test_conductor_answers_a_seat_only_in_protocol():
     assert conductor_should_answer("nothing to do with that message yet", from_seat=True) is False
     assert conductor_should_answer("RUN", from_seat=False) is True
     assert conductor_should_answer("build me a link shortener", from_seat=False) is True
+
+
+def test_seen_survives_a_restart(tmp_path):
+    """A seat that reconnects must not re-run a message it already answered."""
+    from band_factory.seats import Seen
+
+    path = tmp_path / "seen.json"
+    first = Seen(path=path)
+    assert first.fresh("m-1") is True
+    assert first.fresh("m-1") is False
+
+    reborn = Seen(path=path)
+    assert reborn.fresh("m-1") is False
+    assert reborn.fresh("m-2") is True
