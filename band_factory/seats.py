@@ -38,7 +38,13 @@ from band.adapters.langgraph import LangGraphAdapter
 from band_factory.conductor import Conductor, RulePlanner
 from band_factory.builder import Builder
 from band_factory.planner_llm import default_complete
-from band_factory.protocol import Handoff, ProtocolError, Ticket, strip_mentions
+from band_factory.protocol import (
+    Handoff,
+    ProtocolError,
+    Ticket,
+    parse_any,
+    strip_mentions,
+)
 from band_factory.scribe import state_text
 from band_factory.stages import Board
 from band_factory.verifier import Verifier
@@ -160,6 +166,26 @@ def route_mentions(text: str, seat_ids: dict[str, str], fallback: str) -> list[s
     return [fallback]
 
 
+def is_seat(msg: "Inbound", seat_ids: dict[str, str]) -> bool:
+    """True when another factory seat wrote the message, not a human."""
+    return msg.sender_id in set(seat_ids.values())
+
+
+class Seen:
+    """Remember message ids: a re-delivered message must not restart the work."""
+
+    def __init__(self, keep: int = 300):
+        self.keep = keep
+        self.ids: list[str] = []
+
+    def fresh(self, message_id: str) -> bool:
+        if not message_id or message_id in self.ids:
+            return False
+        self.ids.append(message_id)
+        del self.ids[: -self.keep]
+        return True
+
+
 def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path | None = None,
                             repo: str | None = None):
     """The Conductor seat: one room message -> one decision from the Board."""
@@ -173,6 +199,7 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
         worktrees=Worktrees(Path(repo).resolve()) if repo else None,
     )
     seat_ids = load_seat_ids(config_path)
+    seen = Seen()
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -182,6 +209,22 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
             if not inbound:
                 return {"messages": []}
             msg = inbound[-1]
+            if not seen.fresh(msg.message_id):
+                return {"messages": []}
+            body = strip_mentions(msg.content).strip()
+            command = body.upper().startswith(("RUN", "PLAN"))
+            try:
+                parse_any(msg.content)
+                protocol = True
+            except ProtocolError:
+                protocol = False
+            if not protocol and not command:
+                # A seat answering chatter is how two agents talk forever.
+                log.info("conductor stays silent: not a protocol message from %s", msg.sender_id)
+                return {"messages": []}
+            if command and is_seat(msg, seat_ids):
+                log.info("conductor ignores RUN from a seat (%s)", msg.sender_id)
+                return {"messages": []}
             decision = conductor.handle(msg.content)
             log.info("conductor decision done=%s", decision.done)
             await send_message.ainvoke(
@@ -219,6 +262,7 @@ def build_builder_factory(job_file: str, ledger: str, config_path: str | Path | 
 
     checkpointer = InMemorySaver()
     seat_ids = load_seat_ids(config_path)
+    seen = Seen()
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -230,13 +274,13 @@ def build_builder_factory(job_file: str, ledger: str, config_path: str | Path | 
             if not inbound:
                 return {"messages": []}
             msg = inbound[-1]
+            if not seen.fresh(msg.message_id):
+                return {"messages": []}
             try:
                 ticket = Ticket.parse(msg.content)
             except ProtocolError as exc:
-                await send_message.ainvoke({
-                    "content": f"@conductor Builder could not read that as a TICKET: {exc}",
-                    "mentions": route_mentions("@conductor", seat_ids, msg.sender_id),
-                })
+                # Silence, not an error: an error reply is what starts a loop.
+                log.info("builder stays silent: %s", exc)
                 return {"messages": []}
             outcome = await asyncio.to_thread(builder.run_ticket, ticket)
             text = outcome.handoff_text()
@@ -264,6 +308,7 @@ def build_verifier_factory(job_file: str, ledger: str, config_path: str | Path |
     checkpointer = InMemorySaver()
     seat_ids = load_seat_ids(config_path)
     tickets = job_tickets(job_file)
+    seen = Seen()
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -274,13 +319,12 @@ def build_verifier_factory(job_file: str, ledger: str, config_path: str | Path |
             if not inbound:
                 return {"messages": []}
             msg = inbound[-1]
+            if not seen.fresh(msg.message_id):
+                return {"messages": []}
             try:
                 handoff = Handoff.parse(msg.content)
             except ProtocolError as exc:
-                await send_message.ainvoke({
-                    "content": f"@conductor Verifier could not read that as a HANDOFF: {exc}",
-                    "mentions": route_mentions("@conductor", seat_ids, msg.sender_id),
-                })
+                log.info("verifier stays silent: %s", exc)
                 return {"messages": []}
             result = await asyncio.to_thread(
                 verifier.review, handoff, tickets.get(handoff.stage)
@@ -308,6 +352,7 @@ def build_scribe_factory(ledger: str, config_path: str | Path | None):
 
     checkpointer = InMemorySaver()
     seat_ids = load_seat_ids(config_path)
+    seen = Seen()
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -317,6 +362,8 @@ def build_scribe_factory(ledger: str, config_path: str | Path | None):
             if not inbound:
                 return {"messages": []}
             msg = inbound[-1]
+            if not seen.fresh(msg.message_id) or is_seat(msg, seat_ids):
+                return {"messages": []}
             text = state_text(Path(ledger))
             await send_message.ainvoke({
                 "content": text,

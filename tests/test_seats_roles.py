@@ -16,6 +16,7 @@ from langchain_core.messages import HumanMessage
 
 from band_factory.protocol import Handoff, Ticket
 from band_factory.seats import (
+    build_conductor_factory,
     build_builder_factory,
     build_scribe_factory,
     build_verifier_factory,
@@ -36,8 +37,12 @@ class FakeSend:
         return "ok"
 
 
+_counter = {"n": 0}
+
+
 def turn(sender_id: str, content: str) -> HumanMessage:
-    rec = {"message_id": "m1", "sender_id": sender_id, "sender_name": "Jarif",
+    _counter["n"] += 1
+    rec = {"message_id": f"m{_counter['n']}", "sender_id": sender_id, "sender_name": "Jarif",
            "sender_type": "User", "content": content}
     return HumanMessage(content=f"## Current input messages (1)\n{json.dumps(rec)}")
 
@@ -98,8 +103,8 @@ def test_builder_rejects_a_message_that_is_not_a_ticket(room: Path, tmp_path: Pa
                                   str(tmp_path))( [send] )
     asyncio.run(graph.ainvoke({"messages": [turn("human", "@builder hello there")]},
                               config={"configurable": {"thread_id": "t"}}))
-    assert "could not read that as a TICKET" in send.calls[-1]["content"]
-    assert send.calls[-1]["mentions"] == ["a-cond", "human"]
+    # silence, not an error reply: an error reply is what starts an agent loop
+    assert send.calls == []
 
 
 def test_verifier_rejects_a_message_that_is_not_a_handoff(room: Path, tmp_path: Path):
@@ -110,9 +115,29 @@ def test_verifier_rejects_a_message_that_is_not_a_handoff(room: Path, tmp_path: 
                                    str(tmp_path))([send])
     asyncio.run(graph.ainvoke({"messages": [turn("human", "@verifier hi")]},
                               config={"configurable": {"thread_id": "t"}}))
-    assert "could not read that as a HANDOFF" in send.calls[-1]["content"]
+    assert send.calls == []
 
 
 def test_a_ticket_round_trips_through_the_room_format():
     t = Ticket("S2", 2, "login flow", "pytest -q -> 5 passed", "stage/s2", "app/auth")
     assert Ticket.parse(t.render()) == t
+
+
+def test_the_conductor_never_answers_chatter_or_a_seat_run(room: Path, tmp_path: Path):
+    job = tmp_path / "demo.job"
+    job.write_text("S1 | health | pytest -q -> 2 passed | app/\n")
+    ledger = tmp_path / "L.jsonl"
+    send = FakeSend()
+    graph = build_conductor_factory(str(job), str(ledger), room)([send])
+
+    # a seat talking about nothing must not get an answer
+    asyncio.run(graph.ainvoke({"messages": [turn("a-build", "@conductor could not read that")]},
+                              config={"configurable": {"thread_id": "t"}}))
+    # and a seat cannot start a run; only a human can
+    asyncio.run(graph.ainvoke({"messages": [turn("a-build", "@conductor RUN")]},
+                              config={"configurable": {"thread_id": "t"}}))
+    assert send.calls == []
+
+    asyncio.run(graph.ainvoke({"messages": [turn("human", "@conductor RUN")]},
+                              config={"configurable": {"thread_id": "t"}}))
+    assert "TICKET S1 / attempt 1" in send.calls[-1]["content"]
