@@ -78,9 +78,9 @@ def test_red_gate_is_reported_as_a_gap(repo: Path, tmp_path: Path):
 
 
 def test_blocked_builder_sends_a_status_not_a_handoff(repo: Path, tmp_path: Path):
-    builder = Builder(repo, script(
-        {"tool": "done", "summary": "BLOCKED: the repository has no test runner"},
-    ), ledger=tmp_path / "LEDGER.jsonl", evidence_dir=tmp_path / "gates")
+    blocked = {"tool": "done", "summary": "BLOCKED: the repository has no test runner"}
+    builder = Builder(repo, script(blocked, blocked),
+                      ledger=tmp_path / "LEDGER.jsonl", evidence_dir=tmp_path / "gates")
 
     outcome = builder.run_ticket(ticket())
     assert not outcome.committed

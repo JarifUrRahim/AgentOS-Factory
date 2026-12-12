@@ -85,7 +85,11 @@ def test_step_budget_is_enforced(tmp_path: Path):
 
 
 def test_blocked_summary_is_flagged(tmp_path: Path):
-    executor = Executor(tmp_path, script({"tool": "done", "summary": "BLOCKED: no pytest in the repo"}))
+    # the first BLOCKED is challenged once; the second one is believed
+    executor = Executor(tmp_path, script(
+        {"tool": "done", "summary": "BLOCKED: no pytest in the repo"},
+        {"tool": "done", "summary": "BLOCKED: no pytest in the repo"},
+    ))
     result = executor.run(ticket())
     assert result.blocked
     assert "no pytest" in result.summary
@@ -153,3 +157,19 @@ def test_a_prose_reply_gets_a_nudge_instead_of_a_block(tmp_path: Path):
     assert result.done and not result.blocked
     assert (tmp_path / "ok.txt").read_text() == "hi"
     assert any("parser:" in step.observation for step in result.steps)
+
+
+def test_an_early_block_is_challenged_once(tmp_path: Path):
+    from band_factory.executor import Executor
+    from band_factory.protocol import Ticket
+
+    replies = iter([
+        '{"tool": "done", "summary": "BLOCKED: the tools returned no output"}',
+        '{"tool": "write", "path": "ok.txt", "content": "hi"}',
+        '{"tool": "done", "summary": "wrote ok.txt"}',
+    ])
+    ex = Executor(tmp_path, lambda _p: next(replies))
+    ticket = Ticket("S1", 1, "create ok.txt", "cat ok.txt -> hi", "stage/s1", ".")
+    result = ex.run(ticket)
+    assert result.done and not result.blocked
+    assert any(step.tool == "note" for step in result.steps)

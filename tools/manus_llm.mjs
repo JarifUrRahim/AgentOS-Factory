@@ -12,7 +12,7 @@ const { LlmClient, messageText } = await import(
 
 const model = process.argv[2] || 'gpt-6-sol'
 const effort = process.argv[3] || 'low'
-const maxTokens = Number(process.argv[4] || 3000)
+const maxTokens = Number(process.argv[4] || 1200)
 
 const prompt = readFileSync(0, 'utf8')
 const llm = new LlmClient({ timeoutMs: 240000, maxRetries: 2 })

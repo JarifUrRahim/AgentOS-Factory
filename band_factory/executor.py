@@ -196,6 +196,18 @@ class Executor:
 
             if action.tool == "done":
                 summary = str(action.args.get("summary", "")).strip() or "done"
+                if summary.upper().startswith("BLOCKED") and not steps:
+                    # A model that declares itself blocked before doing anything
+                    # is guessing. Give it one look at the repository first.
+                    parse_failures += 1
+                    if parse_failures <= 1:
+                        transcript.append(
+                            f"[{n}] note: you have executed nothing yet, so you cannot be "
+                            "blocked. Start with {\"tool\": \"list\", \"path\": \".\"} or read "
+                            "the acceptance test, then act."
+                        )
+                        steps.append(Step(n, "note", {}, transcript[-1]))
+                        continue
                 return ExecResult(
                     ticket.stage, True, summary, steps, blocked=summary.upper().startswith("BLOCKED")
                 )

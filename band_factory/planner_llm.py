@@ -244,7 +244,7 @@ def _manus_available() -> bool:
 
 
 def manus_complete(model: str = "gpt-6-sol", *, effort: str = "low",
-                   max_tokens: int = 3000, timeout_s: int = 300) -> Callable[[str], str]:
+                   max_tokens: int = 1200, timeout_s: int = 300) -> Callable[[str], str]:
     """A `complete` function backed by Manus's built-in LLM proxy.
 
     The proxy is reached through `manus-node` (the bridge script carries the
