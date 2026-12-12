@@ -160,12 +160,18 @@ def route_mentions(text: str, seat_ids: dict[str, str], fallback: str) -> list[s
     return [fallback]
 
 
-def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path | None = None):
+def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path | None = None,
+                            repo: str | None = None):
     """The Conductor seat: one room message -> one decision from the Board."""
 
     checkpointer = InMemorySaver()
     job = open(job_file, encoding="utf-8").read()
-    conductor = Conductor(Board(RulePlanner().plan(job), ledger_path=Path(ledger)))
+    from band_factory.worktrees import Worktrees
+
+    conductor = Conductor(
+        Board(RulePlanner().plan(job), ledger_path=Path(ledger)),
+        worktrees=Worktrees(Path(repo).resolve()) if repo else None,
+    )
     seat_ids = load_seat_ids(config_path)
 
     def graph_factory(band_tools: list[Any]):
@@ -334,7 +340,8 @@ async def run_seat(config_key: str, seat_name: str, *, role: str = "echo",
                    job_file: str | None = None, ledger: str = "LEDGER.jsonl",
                    config_path: str | None = None, repo: str = ".") -> None:
     if role == "conductor":
-        factory = build_conductor_factory(job_file, ledger, config_path)
+        factory = build_conductor_factory(job_file, ledger, config_path,
+                                          repo if repo != "." else None)
     elif role == "builder":
         factory = build_builder_factory(job_file, ledger, config_path, repo)
     elif role == "verifier":
