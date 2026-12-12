@@ -36,8 +36,12 @@ from band import Agent, configure_logging
 from band.adapters.langgraph import LangGraphAdapter
 
 from band_factory.conductor import Conductor, RulePlanner
-from band_factory.protocol import strip_mentions
+from band_factory.builder import Builder
+from band_factory.planner_llm import default_complete
+from band_factory.protocol import Handoff, ProtocolError, Ticket, strip_mentions
+from band_factory.scribe import state_text
 from band_factory.stages import Board
+from band_factory.verifier import Verifier
 
 configure_logging(logging.INFO)
 
@@ -136,7 +140,7 @@ def load_seat_ids(config_path: str | Path | None) -> dict[str, str]:
     import yaml
 
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return {name: str(block["agent_id"]) for name, block in data.items() if block}
+    return {str(name).lower(): str(block["agent_id"]) for name, block in data.items() if block}
 
 
 _LEADING_MENTION = re.compile(r"@(?:[\w.-]+/)?([\w-]+)")
@@ -191,13 +195,154 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
     return graph_factory
 
 
-async def run_seat(config_key: str, seat_name: str, *, job_file: str | None = None,
-                   ledger: str | None = None, config_path: str | None = None) -> None:
-    factory = (
-        build_conductor_factory(job_file, ledger, config_path)
-        if job_file
-        else build_graph_factory(seat_name)
-    )
+def job_tickets(job_file: str | None) -> dict[str, Ticket]:
+    """stage id -> Ticket, derived from the job file the Conductor planned."""
+    if not job_file:
+        return {}
+    stages = RulePlanner().plan(open(job_file, encoding="utf-8").read())
+    return {
+        s.id: Ticket(s.id, 1, s.title, s.acceptance_test, f"stage/{s.id.lower()}",
+                     s.files_in_scope)
+        for s in stages
+    }
+
+
+def build_builder_factory(job_file: str, ledger: str, config_path: str | Path | None,
+                          repo: str = "."):
+    """TICKET -> worktree -> Executor -> commit -> gate -> HANDOFF (or STATUS)."""
+
+    checkpointer = InMemorySaver()
+    seat_ids = load_seat_ids(config_path)
+
+    def graph_factory(band_tools: list[Any]):
+        send_message = next(t for t in band_tools if t.name == "band_send_message")
+        builder = Builder(Path(repo), default_complete(), ledger=Path(ledger),
+                          evidence_dir=Path(ledger).parent / "gates")
+
+        async def build(state: MessagesState) -> dict[str, list[Any]]:
+            inbound = parse_turn(str(state["messages"][-1].content)) if state["messages"] else []
+            if not inbound:
+                return {"messages": []}
+            msg = inbound[-1]
+            try:
+                ticket = Ticket.parse(msg.content)
+            except ProtocolError as exc:
+                await send_message.ainvoke({
+                    "content": f"@conductor Builder could not read that as a TICKET: {exc}",
+                    "mentions": route_mentions("@conductor", seat_ids, msg.sender_id),
+                })
+                return {"messages": []}
+            outcome = await asyncio.to_thread(builder.run_ticket, ticket)
+            text = outcome.handoff_text()
+            log.info("builder stage=%s committed=%s green=%s", ticket.stage,
+                     outcome.committed, outcome.green)
+            await send_message.ainvoke({
+                "content": text,
+                "mentions": route_mentions(text, seat_ids, msg.sender_id),
+            })
+            return {"messages": []}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("build", build)
+        graph.add_edge(START, "build")
+        graph.add_edge("build", END)
+        return graph.compile(checkpointer=checkpointer)
+
+    return graph_factory
+
+
+def build_verifier_factory(job_file: str, ledger: str, config_path: str | Path | None,
+                           repo: str = "."):
+    """HANDOFF -> evidence + diff + judgement -> VERDICT (Builder cc'd on FAIL)."""
+
+    checkpointer = InMemorySaver()
+    seat_ids = load_seat_ids(config_path)
+    tickets = job_tickets(job_file)
+
+    def graph_factory(band_tools: list[Any]):
+        send_message = next(t for t in band_tools if t.name == "band_send_message")
+        verifier = Verifier(Path(repo), default_complete(), ledger=Path(ledger))
+
+        async def review(state: MessagesState) -> dict[str, list[Any]]:
+            inbound = parse_turn(str(state["messages"][-1].content)) if state["messages"] else []
+            if not inbound:
+                return {"messages": []}
+            msg = inbound[-1]
+            try:
+                handoff = Handoff.parse(msg.content)
+            except ProtocolError as exc:
+                await send_message.ainvoke({
+                    "content": f"@conductor Verifier could not read that as a HANDOFF: {exc}",
+                    "mentions": route_mentions("@conductor", seat_ids, msg.sender_id),
+                })
+                return {"messages": []}
+            result = await asyncio.to_thread(
+                verifier.review, handoff, tickets.get(handoff.stage)
+            )
+            text = result.text()
+            log.info("verifier stage=%s outcome=%s", handoff.stage,
+                     result.verdict.outcome.value)
+            mentions = route_mentions(text, seat_ids, msg.sender_id)
+            if result.verdict.outcome.value == "FAIL" and "builder" in seat_ids:
+                mentions = list(dict.fromkeys([*mentions, seat_ids["builder"]]))
+            await send_message.ainvoke({"content": text, "mentions": mentions})
+            return {"messages": []}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("review", review)
+        graph.add_edge(START, "review")
+        graph.add_edge("review", END)
+        return graph.compile(checkpointer=checkpointer)
+
+    return graph_factory
+
+
+def build_scribe_factory(ledger: str, config_path: str | Path | None):
+    """Any room message -> a STATE rebuilt from LEDGER.jsonl, never from claims."""
+
+    checkpointer = InMemorySaver()
+    seat_ids = load_seat_ids(config_path)
+
+    def graph_factory(band_tools: list[Any]):
+        send_message = next(t for t in band_tools if t.name == "band_send_message")
+
+        async def summarise(state: MessagesState) -> dict[str, list[Any]]:
+            inbound = parse_turn(str(state["messages"][-1].content)) if state["messages"] else []
+            if not inbound:
+                return {"messages": []}
+            msg = inbound[-1]
+            text = state_text(Path(ledger))
+            await send_message.ainvoke({
+                "content": text,
+                "mentions": route_mentions(text, seat_ids, msg.sender_id),
+            })
+            return {"messages": []}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("summarise", summarise)
+        graph.add_edge(START, "summarise")
+        graph.add_edge("summarise", END)
+        return graph.compile(checkpointer=checkpointer)
+
+    return graph_factory
+
+
+ROLES = ("echo", "conductor", "builder", "verifier", "scribe")
+
+
+async def run_seat(config_key: str, seat_name: str, *, role: str = "echo",
+                   job_file: str | None = None, ledger: str = "LEDGER.jsonl",
+                   config_path: str | None = None, repo: str = ".") -> None:
+    if role == "conductor":
+        factory = build_conductor_factory(job_file, ledger, config_path)
+    elif role == "builder":
+        factory = build_builder_factory(job_file, ledger, config_path, repo)
+    elif role == "verifier":
+        factory = build_verifier_factory(job_file, ledger, config_path, repo)
+    elif role == "scribe":
+        factory = build_scribe_factory(ledger, config_path)
+    else:
+        factory = build_graph_factory(seat_name)
     adapter = LangGraphAdapter(graph_factory=factory)
     agent = Agent.from_config(config_key, adapter=adapter)
     await agent.run()
@@ -210,15 +355,23 @@ def main() -> None:
     parser.add_argument("--job", default=None, help="job file: run as the Conductor")
     parser.add_argument("--ledger", default="LEDGER.jsonl", help="ledger path for the Conductor")
     parser.add_argument("--config", default="agent_config.yaml", help="seat ids for mention routing")
+    parser.add_argument("--role", choices=ROLES, default=None,
+                        help="seat role (default: conductor when --job is given, else echo)")
+    parser.add_argument("--repo", default=".", help="repository the Builder/Verifier work on")
     args = parser.parse_args()
     seat_name = args.name or args.config_key.capitalize()
+    role = args.role or ("conductor" if args.job else "echo")
+    if role in ("conductor", "builder", "verifier") and not args.job:
+        parser.error(f"role {role} needs --job")
     asyncio.run(
         run_seat(
             args.config_key,
             seat_name,
+            role=role,
             job_file=args.job,
             ledger=args.ledger,
             config_path=args.config,
+            repo=args.repo,
         )
     )
 
