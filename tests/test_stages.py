@@ -102,3 +102,14 @@ def test_ledger_written_as_jsonl(tmp_path):
     assert [r["action"] for r in rows] == ["dispatch", "handoff", "verdict", "merge"]
     assert rows[0]["actor"] == "conductor"
     assert rows[2]["actor"] == "verifier"
+
+
+def test_the_conductor_answers_out_of_order_messages_instead_of_crashing():
+    from band_factory.conductor import Conductor
+    from band_factory.protocol import Finding, Severity, Verdict
+
+    board = make_board()
+    conductor = Conductor(board)
+    decision = conductor.handle(Verdict("S1", Outcome.PASS, ["checked"],
+                                        [], "yes").render())
+    assert "out of order" in decision.text

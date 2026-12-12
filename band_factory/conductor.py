@@ -27,7 +27,7 @@ from band_factory.protocol import (
     parse_any,
     strip_mentions,
 )
-from band_factory.stages import Board, Stage, Status
+from band_factory.stages import Board, Stage, StageError, Status
 
 
 class Planner(Protocol):
@@ -52,7 +52,18 @@ class Conductor:
 
     # -- room-facing -----------------------------------------------------
     def handle(self, message: str) -> Decision:
-        """One inbound room message -> one outbound decision."""
+        """One inbound room message -> one outbound decision.
+
+        An out-of-order message (a VERDICT for a stage this Board never
+        dispatched, a second RUN while a stage is in flight) is answered with a
+        sentence, not an exception: a seat that crashes loses the room.
+        """
+        try:
+            return self._handle(message)
+        except StageError as exc:
+            return Decision(f"Conductor: that message is out of order — {exc}")
+
+    def _handle(self, message: str) -> Decision:
         if strip_mentions(message).strip().upper().startswith(("RUN", "PLAN")):
             return self.dispatch_next("Board is ready.")
         try:
