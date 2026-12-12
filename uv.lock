@@ -15,7 +15,9 @@ resolution-markers = [
 name = "agentos-factory"
 version = "0.1.0"
 source = { virtual = "." }
-dependencies = [
+
+[package.optional-dependencies]
+band = [
     { name = "band-sdk", extra = ["langgraph"] },
 ]
 
@@ -25,7 +27,8 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "band-sdk", extras = ["langgraph"], specifier = "==9.3.0" }]
+requires-dist = [{ name = "band-sdk", extras = ["langgraph"], marker = "extra == 'band'", specifier = "==9.3.0" }]
+provides-extras = ["band"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.2.0" }]

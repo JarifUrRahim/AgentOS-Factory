@@ -1,0 +1,6 @@
+{
+ "stage": "S1",
+ "goal": "Implement app/slug.py: URL-safe slug generation",
+ "acceptance": "python3 -m pytest -q tests/test_slug.py -> 3 passed",
+ "captured_from": "live run 2026-12-12, room 0955939e"
+}

@@ -41,6 +41,7 @@ class DryRun:
     complete: object
     merge: bool = True
     max_messages: int = 40
+    deterministic_verifier: bool = False
     transcript: list[RoomMessage] = field(default_factory=list)
 
     def __post_init__(self):
@@ -60,7 +61,11 @@ class DryRun:
         self.conductor = Conductor(self.board, worktrees=worktrees)
         self.builder = Builder(self.repo, self.complete, ledger=self.ledger,
                                evidence_dir=self.evidence)
-        self.verifier = Verifier(self.repo, self.complete, ledger=self.ledger)
+        # Offline mode has no model, so the Verifier runs on its deterministic
+        # rules alone: gate evidence, commit, diff, scope. That layer is the
+        # one that can never be talked out of a red gate.
+        reviewer = None if self.deterministic_verifier else self.complete
+        self.verifier = Verifier(self.repo, reviewer, ledger=self.ledger)
 
     def post(self, sender: str, text: str) -> None:
         self.transcript.append(RoomMessage(sender, text))

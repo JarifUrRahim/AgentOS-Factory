@@ -142,3 +142,61 @@ def test_default_complete_prefers_openai(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("COHERE_API_KEY", "co-test")
     assert callable(default_complete())
+
+
+def test_local_complete_speaks_openai_compatible_http(monkeypatch):
+    """An open-weight server on this machine: vLLM, Ollama, llama.cpp, LM Studio."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen["path"] = self.path
+            seen["model"] = body["model"]
+            payload = json.dumps({"choices": [{"message": {"content": "hello"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        from band_factory.planner_llm import local_complete
+
+        base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        complete = local_complete("qwen2.5-coder:7b", base_url=base)
+        assert complete("hi") == "hello"
+        assert seen == {"path": "/v1/chat/completions", "model": "qwen2.5-coder:7b"}
+    finally:
+        server.shutdown()
+
+
+def test_local_complete_reports_an_unreachable_server():
+    from band_factory.planner_llm import PlanError, local_complete
+
+    complete = local_complete("any", base_url="http://127.0.0.1:9/v1", timeout_s=1)
+    try:
+        complete("hi")
+    except PlanError as exc:
+        assert "unreachable" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected PlanError")
+
+
+def test_default_complete_honours_the_open_weight_backend(monkeypatch):
+    from band_factory import planner_llm
+
+    monkeypatch.setenv("FACTORY_BACKEND", "local")
+    monkeypatch.setenv("FACTORY_MODEL", "qwen2.5-coder:7b")
+    monkeypatch.setattr(planner_llm, "local_complete",
+                        lambda model, **kw: ("local", model))
+    assert planner_llm.default_complete() == ("local", "qwen2.5-coder:7b")

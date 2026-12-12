@@ -1,0 +1,73 @@
+[
+ {
+  "attachments": [],
+  "chat_room_id": null,
+  "content": "@[[2842e7b9-c040-4643-b12f-d3233bf89e03]] PING \u2014 factory handshake test. Reply with ACK and your seat name.",
+  "id": "fb1a3ac7-38ce-4e1c-ad38-11091cc0c044",
+  "inserted_at": "2026-12-12 09:49:00.346799+00:00",
+  "message_type": "text",
+  "metadata": {
+   "delegation": null,
+   "delivery_status": {
+    "2842e7b9-c040-4643-b12f-d3233bf89e03": {
+     "attempts": [
+      {
+       "attempt_number": 1,
+       "completed_at": "2026-12-12T09:49:06.965120Z",
+       "error": "Internal error while processing message; see agent logs.",
+       "started_at": "2026-12-12T09:49:02.998155Z",
+       "status": "failed"
+      },
+      {
+       "attempt_number": 2,
+       "completed_at": "2026-12-12T09:49:36.920572Z",
+       "error": "Internal error while processing message; see agent logs.",
+       "started_at": "2026-12-12T09:49:34.433166Z",
+       "status": "failed"
+      },
+      {
+       "attempt_number": 3,
+       "completed_at": "2026-12-12T09:50:56.891131Z",
+       "error": "Internal error while processing message; see agent logs.",
+       "started_at": "2026-12-12T09:50:53.083778Z",
+       "status": "failed"
+      },
+      {
+       "attempt_number": 4,
+       "completed_at": "2026-12-12T09:51:30.094435Z",
+       "error": "Internal error while processing message; see agent logs.",
+       "started_at": "2026-12-12T09:51:26.288238Z",
+       "status": "failed"
+      },
+      {
+       "attempt_number": 5,
+       "completed_at": "2026-12-12T09:51:59.904456Z",
+       "error": null,
+       "started_at": "2026-12-12T09:51:55.986780Z",
+       "status": "success"
+      }
+     ],
+     "current_attempt": 5,
+     "delivered_at": "2026-12-12T09:49:02.998155Z",
+     "processed_at": "2026-12-12T09:51:59.904456Z",
+     "status": "processed"
+    }
+   },
+   "mentions": [
+    {
+     "avatar_url": "https://api.band.ai/avatars/2842e7b9-c040-4643-b12f-d3233bf89e03?g=botz-r3-vivid1&s=48&c=ED6AAA&l=0.701",
+     "handle": "rashik/architect",
+     "id": "2842e7b9-c040-4643-b12f-d3233bf89e03",
+     "kind": "mention",
+     "name": "Architect",
+     "type": "agent"
+    }
+   ],
+   "status": "sent"
+  },
+  "sender_id": "edeb4e08-566c-4e11-ba6d-3adfe709e453",
+  "sender_name": "G. K. M. Jarif Ur Rahim",
+  "sender_type": "User",
+  "updated_at": "2026-12-12 09:51:59.909974+00:00"
+ }
+]

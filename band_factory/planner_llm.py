@@ -213,16 +213,73 @@ def cohere_complete(model: str = "command-a-03-2025", *, timeout_s: int = 120) -
     return complete
 
 
+def local_complete(
+    model: str = "qwen2.5-coder:7b",
+    *,
+    base_url: str | None = None,
+    timeout_s: int = 600,
+    max_tokens: int = 2000,
+) -> Callable[[str], str]:
+    """A `complete` function for an open-weight model on any OpenAI-compatible
+    server: vLLM (`http://127.0.0.1:8000/v1`), Ollama (`http://127.0.0.1:11434/v1`),
+    llama.cpp, LM Studio, or an OpenRouter-style API that serves open weights.
+
+    Standard library only, because the whole point is that this backend can run
+    on a box with no SDKs installed and no route off the machine:
+
+        FACTORY_BACKEND=local FACTORY_MODEL=qwen2.5-coder:7b \\
+        FACTORY_BASE_URL=http://127.0.0.1:8000/v1 \\
+        uv run python -m band_factory.cli demo --provider ... --repo ... --job ...
+    """
+    import json
+    import os
+    import urllib.request
+
+    base = (base_url or os.environ.get("FACTORY_BASE_URL", "http://127.0.0.1:8000/v1")).rstrip("/")
+    key = os.environ.get("FACTORY_API_KEY", "")
+
+    def complete(prompt: str) -> str:
+        body = json.dumps({
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "temperature": 0,
+        }).encode()
+        headers = {"Content-Type": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        req = urllib.request.Request(f"{base}/chat/completions", data=body, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                data = json.load(resp)
+        except OSError as exc:  # connection refused, DNS, timeout
+            raise PlanError(f"local model at {base} is unreachable: {exc}") from exc
+        choices = data.get("choices") or []
+        if not choices:
+            raise PlanError(f"local model at {base} returned no choices: {str(data)[:200]}")
+        message = choices[0].get("message") or {}
+        return str(message.get("content") or "")
+
+    return complete
+
+
 def default_complete() -> Callable[[str], str]:
     """Pick a backend from the environment: Manus, OpenAI-compatible, then Cohere.
 
     FACTORY_MODEL selects the model for whichever backend is chosen; on the
     Manus runtime `manus_complete` is the one that actually has credits and a
     frontier coding model behind it.
+
+    Open weights: `FACTORY_BACKEND=local` (also `vllm`, `ollama`,
+    `openai-compatible`) sends every call to `FACTORY_BASE_URL`, an
+    OpenAI-compatible server on your own machine — no key, no internet.
     """
     import os
 
-    if os.environ.get("FACTORY_BACKEND", "manus") == "manus" and _manus_available():
+    backend = os.environ.get("FACTORY_BACKEND", "manus")
+    if backend in {"local", "vllm", "ollama", "openai-compatible", "openweights"}:
+        return local_complete(os.environ.get("FACTORY_MODEL", "qwen2.5-coder:7b"))
+    if backend == "manus" and _manus_available():
         return manus_complete(
             os.environ.get("FACTORY_MODEL", "gpt-6-sol"),
             effort=os.environ.get("FACTORY_EFFORT", "low"),
@@ -231,7 +288,10 @@ def default_complete() -> Callable[[str], str]:
         return openai_complete(os.environ.get("FACTORY_MODEL", "gpt-5.5"))
     if os.environ.get("COHERE_API_KEY"):
         return cohere_complete(os.environ.get("FACTORY_MODEL", "command-a-03-2025"))
-    raise PlanError("no planner backend: set OPENAI_API_KEY or COHERE_API_KEY")
+    raise PlanError(
+        "no planner backend: set FACTORY_BACKEND=local with FACTORY_BASE_URL "
+        "(open weights on vLLM/Ollama), or OPENAI_API_KEY, or COHERE_API_KEY"
+    )
 
 
 BRIDGE = Path(__file__).resolve().parent.parent / "tools" / "manus_llm.mjs"

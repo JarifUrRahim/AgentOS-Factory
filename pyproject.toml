@@ -2,9 +2,13 @@
 name = "agentos-factory"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = [
-    "band-sdk[langgraph]==9.3.0",
-]
+# The factory core is standard library only: it plans, gates, merges, replays,
+# serves and runs offline in a container with no network. The BAND SDK is an
+# extra, needed only by the seats that talk to a room.
+dependencies = []
+
+[project.optional-dependencies]
+band = ["band-sdk[langgraph]==9.3.0"]
 
 [dependency-groups]
 dev = [

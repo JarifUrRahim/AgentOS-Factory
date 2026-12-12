@@ -1,0 +1,6 @@
+{
+ "stage": "S2",
+ "goal": "Implement app/store.py: in-memory store with collision handling",
+ "acceptance": "python3 -m pytest -q tests/test_store.py -> 3 passed",
+ "captured_from": "live run 2026-12-12, room 0955939e"
+}
