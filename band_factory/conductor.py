@@ -25,6 +25,7 @@ from band_factory.protocol import (
     Ticket,
     Verdict,
     parse_any,
+    strip_mentions,
 )
 from band_factory.stages import Board, Stage, Status
 
@@ -51,12 +52,14 @@ class Conductor:
     # -- room-facing -----------------------------------------------------
     def handle(self, message: str) -> Decision:
         """One inbound room message -> one outbound decision."""
+        if strip_mentions(message).strip().upper().startswith(("RUN", "PLAN")):
+            return self.dispatch_next("Board is ready.")
         try:
             parsed = parse_any(message)
         except ProtocolError:
             return Decision(
                 "Conductor: I only act on TICKET, HANDOFF, VERDICT or STATE. "
-                "Send me a VERDICT from the Verifier, or a job to plan."
+                "Send me a VERDICT from the Verifier, a STATE from the Scribe, or RUN to start."
             )
 
         if isinstance(parsed, Verdict):
@@ -96,6 +99,16 @@ class Conductor:
             if self.board.blocked():
                 names = ", ".join(s.id for s in self.board.blocked())
                 return Decision(f"{prefix} Blocked: {names}. A re-plan is needed.", done=False)
+            in_flight = [
+                s.id
+                for s in self.board.stages.values()
+                if s.status in (Status.DISPATCHED, Status.IMPLEMENTED)
+            ]
+            if in_flight:
+                return Decision(
+                    f"{prefix} Nothing to dispatch: {', '.join(in_flight)} is already in flight. "
+                    "Waiting for the Verifier's VERDICT."
+                )
             return Decision(f"{prefix} All stages merged.\n{self.state_report()}", done=True)
         ticket = self.board.dispatch(stage.id)
         return Decision(f"{prefix}\n\n{ticket.render()}")

@@ -23,6 +23,7 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -125,12 +126,43 @@ def build_graph_factory(seat_name: str):
     return graph_factory
 
 
-def build_conductor_factory(job_file: str, ledger: str):
+def load_seat_ids(config_path: str | Path | None) -> dict[str, str]:
+    """seat name -> BAND agent id, from agent_config.yaml (missing file = empty)."""
+    if not config_path:
+        return {}
+    path = Path(config_path)
+    if not path.exists():
+        return {}
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {name: str(block["agent_id"]) for name, block in data.items() if block}
+
+
+_LEADING_MENTION = re.compile(r"@(?:[\w.-]+/)?([\w-]+)")
+
+
+def route_mentions(text: str, seat_ids: dict[str, str], fallback: str) -> list[str]:
+    """The Conductor names its target in the text; BAND needs that target's id.
+
+    `@builder TICKET S1 ...` must actually wake the Builder, so the first
+    mention that matches a known seat wins, and the human who spoke is always
+    copied so nothing is lost if the routing is wrong.
+    """
+    for handle in _LEADING_MENTION.findall(text):
+        key = handle.lower()
+        if key in seat_ids:
+            return [seat_ids[key]] if seat_ids[key] == fallback else [seat_ids[key], fallback]
+    return [fallback]
+
+
+def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path | None = None):
     """The Conductor seat: one room message -> one decision from the Board."""
 
     checkpointer = InMemorySaver()
     job = open(job_file, encoding="utf-8").read()
     conductor = Conductor(Board(RulePlanner().plan(job), ledger_path=Path(ledger)))
+    seat_ids = load_seat_ids(config_path)
 
     def graph_factory(band_tools: list[Any]):
         send_message = next(t for t in band_tools if t.name == "band_send_message")
@@ -143,7 +175,10 @@ def build_conductor_factory(job_file: str, ledger: str):
             decision = conductor.handle(msg.content)
             log.info("conductor decision done=%s", decision.done)
             await send_message.ainvoke(
-                {"content": decision.text, "mentions": [msg.sender_id]}
+                {
+                    "content": decision.text,
+                    "mentions": route_mentions(decision.text, seat_ids, msg.sender_id),
+                }
             )
             return {"messages": []}
 
@@ -157,9 +192,9 @@ def build_conductor_factory(job_file: str, ledger: str):
 
 
 async def run_seat(config_key: str, seat_name: str, *, job_file: str | None = None,
-                   ledger: str | None = None) -> None:
+                   ledger: str | None = None, config_path: str | None = None) -> None:
     factory = (
-        build_conductor_factory(job_file, ledger)
+        build_conductor_factory(job_file, ledger, config_path)
         if job_file
         else build_graph_factory(seat_name)
     )
@@ -174,10 +209,17 @@ def main() -> None:
     parser.add_argument("--name", default=None, help="seat name shown in replies")
     parser.add_argument("--job", default=None, help="job file: run as the Conductor")
     parser.add_argument("--ledger", default="LEDGER.jsonl", help="ledger path for the Conductor")
+    parser.add_argument("--config", default="agent_config.yaml", help="seat ids for mention routing")
     args = parser.parse_args()
     seat_name = args.name or args.config_key.capitalize()
     asyncio.run(
-        run_seat(args.config_key, seat_name, job_file=args.job, ledger=args.ledger)
+        run_seat(
+            args.config_key,
+            seat_name,
+            job_file=args.job,
+            ledger=args.ledger,
+            config_path=args.config,
+        )
     )
 
 
