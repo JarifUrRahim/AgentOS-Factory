@@ -1,0 +1,21 @@
+{
+  "stage": "S1",
+  "command": "python3 -m pytest -q tests/test_slug.py",
+  "expected": "3 passed",
+  "passed": true,
+  "exit_code": 0,
+  "duration_s": 1.11,
+  "tail": [
+    "...                                                                      [100%]",
+    "3 passed in 0.01s",
+    "",
+    "--- clean checkout ---",
+    "...                                                                      [100%]",
+    "3 passed in 0.02s"
+  ],
+  "commit": "9b0942ce4e0612554fc8b7160f351c92882d65b4",
+  "worktree": "/home/ubuntu/wt-s1",
+  "clean_checkout": "/home/ubuntu/.gate-clean-s1-1797074099",
+  "clean_exit_code": 0,
+  "clean_passed": true
+}

@@ -1,0 +1,21 @@
+{
+  "stage": "S3",
+  "command": "python3 -m pytest -q tests/test_expiry.py",
+  "expected": "2 passed",
+  "passed": true,
+  "exit_code": 0,
+  "duration_s": 1.08,
+  "tail": [
+    "..                                                                       [100%]",
+    "2 passed in 0.01s",
+    "",
+    "--- clean checkout ---",
+    "..                                                                       [100%]",
+    "2 passed in 0.01s"
+  ],
+  "commit": "476c068c04717fe814ed792e174a4b2bb2d5f340",
+  "worktree": "/home/ubuntu/wt-s3",
+  "clean_checkout": "/home/ubuntu/.gate-clean-s3-1797074131",
+  "clean_exit_code": 0,
+  "clean_passed": true
+}

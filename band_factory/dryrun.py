@@ -52,6 +52,11 @@ class DryRun:
         stages = RulePlanner().plan(Path(self.job_file).read_text(encoding="utf-8"))
         self.board = Board(stages, ledger_path=self.ledger)
         worktrees = Worktrees(self.repo, root=self.repo.parent) if self.merge else None
+        if worktrees is not None:
+            # A rehearsal always starts from a clean slate: no half-finished
+            # stage branch from an earlier attempt may leak into this one.
+            for stage in stages:
+                worktrees.discard(stage.id)
         self.conductor = Conductor(self.board, worktrees=worktrees)
         self.builder = Builder(self.repo, self.complete, ledger=self.ledger,
                                evidence_dir=self.evidence)

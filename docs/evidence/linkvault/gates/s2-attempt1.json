@@ -1,0 +1,21 @@
+{
+  "stage": "S2",
+  "command": "python3 -m pytest -q tests/test_store.py",
+  "expected": "3 passed",
+  "passed": true,
+  "exit_code": 0,
+  "duration_s": 1.05,
+  "tail": [
+    "...                                                                      [100%]",
+    "3 passed in 0.01s",
+    "",
+    "--- clean checkout ---",
+    "...                                                                      [100%]",
+    "3 passed in 0.01s"
+  ],
+  "commit": "0f4edca8cd89e7ec109d63fcb1214e9a38537eb2",
+  "worktree": "/home/ubuntu/wt-s2",
+  "clean_checkout": "/home/ubuntu/.gate-clean-s2-1797074113",
+  "clean_exit_code": 0,
+  "clean_passed": true
+}

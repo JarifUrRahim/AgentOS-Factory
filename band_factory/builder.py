@@ -98,7 +98,8 @@ class Builder:
             return BuildOutcome(
                 ticket.stage, False, None, None, None,
                 f"@conductor STATUS {ticket.stage}: the Builder finished but wrote nothing "
-                f"({exc}). A re-plan or a clearer ticket is needed.",
+                f"({exc}). A re-plan or a clearer ticket is needed.\n"
+                f"Last actions: {'; '.join(result.transcript(8))}",
                 result,
             )
 
