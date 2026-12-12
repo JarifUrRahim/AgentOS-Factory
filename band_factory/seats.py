@@ -1,0 +1,138 @@
+"""Band Factory seats — connect a BAND agent identity to a room.
+
+This is the first, deliberately small version: it proves the transport
+(BAND SDK -> WebSocket -> mention routing -> room reply) before any
+planning logic sits on top of it. The graph below is a placeholder that
+acknowledges what it hears; `protocol.py` and `stages.py` will replace it.
+
+The adapter hands the graph one user turn in this shape:
+
+    ## Current input messages (N)
+    {"message_id": ..., "sender_id": ..., "sender_name": ..., "content": ...}
+    ...
+
+so the parser below is the seam every later stage reuses.
+
+Run:
+    uv run python -m band_factory.seats architect
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+from dataclasses import dataclass
+from typing import Any
+
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, MessagesState, StateGraph
+
+from band import Agent, configure_logging
+from band.adapters.langgraph import LangGraphAdapter
+
+configure_logging(logging.INFO)
+
+log = logging.getLogger("band_factory")
+log.setLevel(logging.INFO)
+if not log.handlers:
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+    log.addHandler(handler)
+
+
+@dataclass(frozen=True)
+class Inbound:
+    """One message addressed to this seat."""
+
+    message_id: str
+    sender_id: str
+    sender_name: str
+    sender_type: str
+    content: str
+
+
+def parse_turn(raw: str) -> list[Inbound]:
+    """Extract the JSON records the Band adapter puts in front of the graph."""
+    found: list[Inbound] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("{") or not line.endswith("}"):
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if "content" not in rec or "sender_id" not in rec:
+            continue
+        found.append(
+            Inbound(
+                message_id=str(rec.get("message_id", "")),
+                sender_id=str(rec["sender_id"]),
+                sender_name=str(rec.get("sender_name", "unknown")),
+                sender_type=str(rec.get("sender_type", "User")),
+                content=str(rec["content"]),
+            )
+        )
+    return found
+
+
+def build_graph_factory(seat_name: str):
+    """Return a graph factory that answers every mention with an ACK line."""
+
+    checkpointer = InMemorySaver()
+
+    def graph_factory(band_tools: list[Any]):
+        send_message = next(t for t in band_tools if t.name == "band_send_message")
+
+        async def reply(state: MessagesState) -> dict[str, list[Any]]:
+            if not state["messages"]:
+                log.warning("seat=%s got an empty state", seat_name)
+                return {"messages": []}
+
+            inbound = parse_turn(str(state["messages"][-1].content))
+            if not inbound:
+                log.warning("seat=%s could not parse a message", seat_name)
+                return {"messages": []}
+
+            msg = inbound[-1]
+            log.info("seat=%s from=%s(%s) text=%r", seat_name, msg.sender_name, msg.sender_id, msg.content[:200])
+
+            answer = f"ACK {seat_name} — seat is online and listening. Echo: {msg.content[:160]}"
+            try:
+                result = await send_message.ainvoke(
+                    {"content": answer, "mentions": [msg.sender_id]}
+                )
+                log.info("seat=%s tool result=%r", seat_name, str(result)[:200])
+            except Exception as exc:  # noqa: BLE001 - log and keep the seat alive
+                log.exception("seat=%s send failed: %s", seat_name, exc)
+            return {"messages": []}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("reply", reply)
+        graph.add_edge(START, "reply")
+        graph.add_edge("reply", END)
+        return graph.compile(checkpointer=checkpointer)
+
+    return graph_factory
+
+
+async def run_seat(config_key: str, seat_name: str) -> None:
+    adapter = LangGraphAdapter(graph_factory=build_graph_factory(seat_name))
+    agent = Agent.from_config(config_key, adapter=adapter)
+    await agent.run()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run one Band Factory seat.")
+    parser.add_argument("config_key", help="top-level key in agent_config.yaml")
+    parser.add_argument("--name", default=None, help="seat name shown in replies")
+    args = parser.parse_args()
+    seat_name = args.name or args.config_key.capitalize()
+    asyncio.run(run_seat(args.config_key, seat_name))
+
+
+if __name__ == "__main__":
+    main()
