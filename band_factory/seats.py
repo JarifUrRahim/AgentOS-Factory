@@ -171,6 +171,24 @@ def is_seat(msg: "Inbound", seat_ids: dict[str, str]) -> bool:
     return msg.sender_id in set(seat_ids.values())
 
 
+def conductor_should_answer(content: str, from_seat: bool) -> bool:
+    """The Conductor answers humans and any protocol line, seat or not.
+
+    Two seats answering each other's chatter talk forever, so a seat's
+    non-protocol message is dropped. A seat's protocol message (VERDICT,
+    STATE, HANDOFF, TICKET) and a Builder's `STATUS` line are the only
+    things that can move the Board, and they must never be dropped.
+    """
+    if not from_seat:
+        return True
+    try:
+        parse_any(content)
+        return True
+    except ProtocolError:
+        body = strip_mentions(content).strip().upper()
+        return body.startswith("STATUS ")
+
+
 class Seen:
     """Remember message ids: a re-delivered message must not restart the work."""
 
@@ -216,15 +234,16 @@ def build_conductor_factory(job_file: str, ledger: str, config_path: str | Path 
                 return {"messages": []}
             body = strip_mentions(msg.content).strip()
             command = body.upper().startswith(("RUN", "PLAN"))
+            from_seat = is_seat(msg, seat_ids)
+            if not conductor_should_answer(msg.content, from_seat):
+                # A seat answering chatter is how two agents talk forever.
+                log.info("conductor stays silent: non-protocol message from a seat")
+                return {"messages": []}
             try:
                 parse_any(msg.content)
                 protocol = True
             except ProtocolError:
                 protocol = False
-            if is_seat(msg, seat_ids):
-                # A seat answering chatter is how two agents talk forever.
-                log.info("conductor stays silent: non-protocol message from a seat")
-                return {"messages": []}
             if not protocol and not command:
                 # A human typed a task instead of RUN: plan it and start.
                 decision = conductor.start_job(strip_mentions(msg.content))

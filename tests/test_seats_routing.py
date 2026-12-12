@@ -59,3 +59,21 @@ def test_run_twice_does_not_dispatch_twice():
     assert "All stages merged" not in second.text
     # S1 is already DISPATCHED, so nothing new is dispatched
     assert "TICKET S1 / attempt 2" not in second.text
+
+
+def test_conductor_answers_a_seat_only_in_protocol():
+    """A Verifier's PASS moves the Board; a seat's small talk does not."""
+    from band_factory.seats import conductor_should_answer
+
+    verdict = (
+        "@conductor VERDICT S1: PASS\n"
+        "Criteria check:\n  - tests/test_slug.py -> 3 passed\n"
+        "Findings: none\n"
+        "Re-run performed on clean checkout: 3 passed"
+    )
+    status = "@conductor STATUS S1: BLOCKED by the Builder after 3 steps."
+    assert conductor_should_answer(verdict, from_seat=True) is True
+    assert conductor_should_answer(status, from_seat=True) is True
+    assert conductor_should_answer("nothing to do with that message yet", from_seat=True) is False
+    assert conductor_should_answer("RUN", from_seat=False) is True
+    assert conductor_should_answer("build me a link shortener", from_seat=False) is True
