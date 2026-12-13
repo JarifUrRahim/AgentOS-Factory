@@ -325,7 +325,22 @@ def build_builder_factory(job_file: str, ledger: str, config_path: str | Path | 
                 # Silence, not an error: an error reply is what starts a loop.
                 log.info("builder stays silent: %s", exc)
                 return {"messages": []}
-            outcome = await asyncio.to_thread(builder.run_ticket, ticket)
+            try:
+                outcome = await asyncio.to_thread(builder.run_ticket, ticket)
+            except Exception as exc:  # noqa: BLE001 - a dead stage must say so
+                # A model outage or a broken tool is a STATUS, not a silence:
+                # the room has to see why the stage stopped.
+                log.exception("builder stage=%s crashed", ticket.stage)
+                text = (
+                    f"@conductor STATUS {ticket.stage}: BLOCKED by the Builder's runtime "
+                    f"({type(exc).__name__}: {str(exc)[:200]}). Nothing was merged; "
+                    "re-dispatch the stage when the backend is healthy."
+                )
+                await send_message.ainvoke({
+                    "content": text,
+                    "mentions": route_mentions(text, seat_ids, msg.sender_id),
+                })
+                return {"messages": []}
             text = outcome.handoff_text()
             log.info("builder stage=%s committed=%s green=%s", ticket.stage,
                      outcome.committed, outcome.green)

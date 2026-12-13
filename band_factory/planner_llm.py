@@ -315,13 +315,21 @@ def manus_complete(model: str = "gpt-6-sol", *, effort: str = "low",
 
     def complete(prompt: str) -> str:
         import subprocess
+        import time
 
-        proc = subprocess.run(
-            ["manus-node", str(BRIDGE), model, effort, str(max_tokens)],
-            input=prompt, capture_output=True, text=True, timeout=timeout_s,
-        )
-        if proc.returncode != 0:
-            raise PlanError(f"manus bridge failed: {proc.stderr.strip()[:300]}")
-        return proc.stdout
+        # A frontier proxy answers 429/5xx under load; three tries with a short
+        # pause turn most of those into a slow step instead of a dead stage.
+        last = ""
+        for attempt in range(3):
+            proc = subprocess.run(
+                ["manus-node", str(BRIDGE), model, effort, str(max_tokens)],
+                input=prompt, capture_output=True, text=True, timeout=timeout_s,
+            )
+            if proc.returncode == 0:
+                return proc.stdout
+            last = proc.stderr.strip()[:300]
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
+        raise PlanError(f"manus bridge failed after 3 tries: {last}")
 
     return complete
