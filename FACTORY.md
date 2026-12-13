@@ -152,7 +152,7 @@ uv run python -m band_factory.cli gate --stage S1 \
     --acceptance "pytest -q -> 3 passed" --worktree ../wt-s1 --evidence runs/gates
 uv run python -m band_factory.cli replay runs/live/LEDGER.jsonl --markdown runs/live/RUN.md
 uv run python -m band_factory.cli offline --workdir runs/offline   # no network, whole factory
-uv run pytest -q                                                   # 126 tests, no network
+uv run pytest -q                                                   # 128 tests, no network
 ```
 
 ## 7. Why the parts are swappable
