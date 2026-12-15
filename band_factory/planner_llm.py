@@ -218,7 +218,7 @@ def local_complete(
     *,
     base_url: str | None = None,
     timeout_s: int = 600,
-    max_tokens: int = 2000,
+    max_tokens: int | None = None,
 ) -> Callable[[str], str]:
     """A `complete` function for an open-weight model on any OpenAI-compatible
     server: vLLM (`http://127.0.0.1:8000/v1`), Ollama (`http://127.0.0.1:11434/v1`),
@@ -233,18 +233,28 @@ def local_complete(
     """
     import json
     import os
+    import urllib.error
     import urllib.request
 
     base = (base_url or os.environ.get("FACTORY_BASE_URL", "http://127.0.0.1:8000/v1")).rstrip("/")
     key = os.environ.get("FACTORY_API_KEY", "")
+    # Small open-weight models drift into prose when left alone. Servers that
+    # support the OpenAI `response_format` field (Ollama, vLLM) then emit a JSON
+    # object only; set FACTORY_JSON_MODE=0 for a server that rejects the field.
+    json_mode = os.environ.get("FACTORY_JSON_MODE", "1") != "0"
+    # A verbose 7B model can spend 2k tokens on one write; a small budget cut replies mid-JSON.
+    max_tokens = int(os.environ.get("FACTORY_MAX_TOKENS", "4096")) if max_tokens is None else max_tokens
 
     def complete(prompt: str) -> str:
-        body = json.dumps({
+        payload: dict = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": max_tokens,
             "temperature": 0,
-        }).encode()
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        body = json.dumps(payload).encode()
         headers = {"Content-Type": "application/json"}
         if key:
             headers["Authorization"] = f"Bearer {key}"
@@ -252,11 +262,17 @@ def local_complete(
         try:
             with urllib.request.urlopen(req, timeout=timeout_s) as resp:
                 data = json.load(resp)
+        except urllib.error.HTTPError as exc:  # server refused the body, e.g. response_format
+            raise PlanError(f"local model at {base} rejected the request: HTTP {exc.code} {exc.reason}") from exc
         except OSError as exc:  # connection refused, DNS, timeout
             raise PlanError(f"local model at {base} is unreachable: {exc}") from exc
         choices = data.get("choices") or []
         if not choices:
             raise PlanError(f"local model at {base} returned no choices: {str(data)[:200]}")
+        if choices[0].get("finish_reason") == "length":
+            # A cut-off reply cannot hold a whole JSON action; say so instead of
+            # letting the parser call it prose.
+            raise PlanError(f"local model at {base} ran out of tokens ({max_tokens}) before finishing its reply")
         message = choices[0].get("message") or {}
         return str(message.get("content") or "")
 

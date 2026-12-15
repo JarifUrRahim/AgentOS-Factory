@@ -1,77 +1,26 @@
-# AgentOS Factory — submission video script
+# AgentOS Factory — submission video
 
-**Target length:** 4 minutes 30 seconds maximum  
-**Format:** 16:9 screen recording with voice-over  
-**Required live material:** include the BAND room recording from the successful LinkVault run.
+**Length:** 2:23 (143 s), 1920×1080, H.264, AAC stereo, −16 LUFS target  
+**Format:** data-driven motion graphics built from the repository's own files (room export, ledger, gate JSON, offline log), with a single narrator voice.  
+**Required material:** the BAND room recording of the successful LinkVault run (12 Dec 2026, room `0955939e…`), recreated from the room export and labelled as such on screen.
 
-## 0:00–0:20 — Opening
-
-**Picture:** Title card, then the public GitHub repository.
-
-**Voice-over:**
-
-“AgentOS Factory is a watchable dark factory for software. A job enters through a BAND room. Five generic seats plan, build, verify and report. The room is the show; the ledger is the truth.”
-
-## 0:20–0:55 — The five seats
-
-**Picture:** Open the repository `FACTORY.md`, then the `mandates/` directory. Briefly show the five BAND agent descriptions.
-
-**Voice-over:**
-
-“The seats are task-agnostic. Architect creates ordered vertical slices. Conductor owns the Board. Builder writes code in an isolated worktree. Verifier checks the commit and reruns the acceptance test in a clean checkout. Scribe reports state from the ledger.”
-
-## 0:55–1:20 — Send a job through BAND
-
-**Picture:** Start the recording of the successful BAND room. Show the human request and the Conductor mention. Keep the room visible long enough for the first ticket to appear.
-
-**Voice-over:**
-
-“A human request becomes a plan in the room. BAND is the visible transport. The factory logic remains independent of BAND, so the same floor can run locally or in a clean container.”
-
-## 1:20–2:25 — One stage from ticket to merge
-
-**Picture:** Follow S1 in the room: Conductor dispatch, Builder handoff, Verifier PASS, Conductor merge. Zoom only enough to keep the protocol readable.
-
-**Voice-over:**
-
-“Each stage follows one protocol. The Conductor dispatches one ticket. The Builder changes only the ticket scope, runs the acceptance command and records a commit. The Verifier checks the changed files, the gate evidence and a clean checkout. Only a PASS can move the Board to MERGED.”
-
-## 2:25–3:05 — Three dependent stages and replay
-
-**Picture:** Show S2 and S3 completing in the room. Cut to `docs/evidence/linkvault/LEDGER.jsonl`, `RUN.md` and the three gate JSON files. Show the final git log.
-
-**Voice-over:**
-
-“The demonstration contains three dependent stages. S2 waits for S1. S3 waits for S2. The ledger records every transition, and the run can be replayed without trusting the chat history.”
-
-## 3:05–3:35 — Honest failure behavior
-
-**Picture:** Show the verifier findings or a failed gate from the evidence. Then show the Board and the `FAILED` or `BLOCKED` path in `FACTORY.md`.
-
-**Voice-over:**
-
-“The factory does not turn a confident message into a green result. Missing evidence, a scope violation or an uncommitted change produces a failed or blocked stage. This is a deliberate property of the system.”
-
-## 3:35–4:05 — Open-weight and offline operation
-
-**Picture:** Show the open-weight configuration in `FACTORY.md`, then the Dockerfile and terminal commands.
-
-**Voice-over:**
-
-“The Builder speaks a JSON tool protocol. It can use an OpenAI-compatible local endpoint, vLLM, Ollama, llama.cpp or LM Studio. The offline floor runs with outbound networking disabled and replays recorded model outputs through the same pipeline.”
-
-## 4:05–4:30 — Close
-
-**Picture:** Return to the BAND room, then the repository URL and the final test result `128 passed`.
-
-**Voice-over:**
-
-“AgentOS Factory makes agent coordination observable and its result auditable. Watch the room, inspect the commits, replay the ledger and run the floor in a clean container. Repository: github.com/JarifUrRahim/AgentOS-Factory.”
+| Scene | Time | What is on screen | What the voice covers (summary; scene 6 is verbatim) |
+|---|---|---|---|
+| 1 Title | 0:00–0:15 | Title, one-line pitch, three chips: 5 generic seats · 3 stages merged in 72 s · 137 tests | The factory in one breath: a job in, a merged, tested, replayable commit history out. |
+| 2 The seats | 0:15–0:40 | Five rows, one per seat: what it does, whether it writes code, its mandate file | Five generic mandates. The mandate says what the seat *is*; the room decides what it *does*. |
+| 3 The BAND room | 0:40–1:06 | The room rebuilt from `band-export.json`: TICKET, HANDOFF, VERDICT messages, colour-coded | The four-message protocol; every message parsed and validated before anything acts on it. |
+| 4 Ledger and gate | 1:06–1:28 | `LEDGER.jsonl` (every Board transition), `gates/s1-attempt1.json`, the Board strip S1 · S2 · S3 MERGED | The gate reruns the acceptance test in a clean checkout; the ledger is the truth. |
+| 5 Honest failure | 1:28–1:45 | The real blocked transcript from the open-weight runs: Builder refused `pip install`, said BLOCKED | Failure is a recorded outcome, not a hidden one. |
+| 6 Open weights and offline floor | 1:45–2:11 | Builder on Ollama, CPU only; the measured run (S1 merged 91 s, S2 BLOCKED); the offline floor with no outbound network; 137 passed | “Here the Builder seat runs on an open-weight model, qwen two point five coder, seven billion parameters, on a plain CPU with no GPU. It merged the first stage in ninety-one seconds. The second it could not finish, so the Board blocked it and said why. And with no network at all, the offline floor replays recorded output through the same pipeline.” |
+| 7 Close | 2:11–2:23 | Repository, room URL, mandates, evidence paths, `docker run --rm --network none`, 137 passed | Where to look and how to run it. |
 
 ## Recording checklist
 
-- Keep the BAND room recording visible for at least the ticket, handoff, verdict and merge sequence.
-- Do not show API keys, passwords or private configuration files.
-- Keep the final runtime under five minutes.
-- Show the public repository URL and the room URL on screen.
-- Export the final MP4 as H.264 with clear voice-over and readable screen text.
+- The BAND room is shown through its export, because the room UI was not recordable in this environment; the screen says so ("recreated from the room export").
+- No API keys, passwords or private configuration appear.
+- The runtime is under five minutes (2:23).
+- The public repository URL and the room URL are on screen.
+
+## How it was made
+
+`/home/ubuntu/video/render.py` draws every frame from files in this repository (`docs/room-export/…`, `docs/evidence/linkvault/…`, the gate JSON, the offline log, the pytest result). Scene durations are in `timing.json`. The narration is one voice (Charon, en-US), one WAV per scene, laid on the timeline by `assemble.sh`, then muxed to H.264/AAC.

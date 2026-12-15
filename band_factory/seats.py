@@ -460,6 +460,22 @@ async def run_seat(config_key: str, seat_name: str, *, role: str = "echo",
     await agent.run()
 
 
+def apply_backend(backend: str | None, model: str | None, base_url: str | None,
+                  env: dict[str, str] | None = None) -> None:
+    """Pin one seat to one model backend, so different seats in the same room
+    can run on different models — e.g. the Builder on open weights and the
+    Conductor on a hosted model."""
+    import os
+
+    env = os.environ if env is None else env
+    if backend:
+        env["FACTORY_BACKEND"] = backend
+    if model:
+        env["FACTORY_MODEL"] = model
+    if base_url:
+        env["FACTORY_BASE_URL"] = base_url
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run one Band Factory seat.")
     parser.add_argument("config_key", help="top-level key in agent_config.yaml")
@@ -470,7 +486,13 @@ def main() -> None:
     parser.add_argument("--role", choices=ROLES, default=None,
                         help="seat role (default: conductor when --job is given, else echo)")
     parser.add_argument("--repo", default=".", help="repository the Builder/Verifier work on")
+    parser.add_argument("--backend", default=None,
+                        help="model backend for THIS seat only: local|vllm|ollama|openai|cohere|manus")
+    parser.add_argument("--model", default=None, help="model name for this seat's backend")
+    parser.add_argument("--base-url", default=None,
+                        help="OpenAI-compatible URL for this seat (e.g. http://127.0.0.1:11434/v1)")
     args = parser.parse_args()
+    apply_backend(args.backend, args.model, args.base_url)
     seat_name = args.name or args.config_key.capitalize()
     role = args.role or ("conductor" if args.job else "echo")
     if role in ("conductor", "builder", "verifier") and not args.job:

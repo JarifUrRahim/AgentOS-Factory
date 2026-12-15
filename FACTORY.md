@@ -143,6 +143,38 @@ uv run python -m band_factory.cli demo --provider local --repo ../demo-repo --jo
 (`command-a-03-2025` is an open-weight model) and `manus` (the Manus runtime proxy). Nothing in
 the factory logic depends on which one is behind it.
 
+**One seat, one model.** A room can mix backends: each seat process takes its own
+`--backend`, `--model` and `--base-url`, so the Builder can run on open weights while the
+Conductor, Verifier and planner run on a hosted model:
+
+```bash
+# Builder on Ollama (open weights, CPU is fine), the other seats on a hosted model
+uv run python -m band_factory.seats builder --name Builder --role builder --job jobs/linkvault.job \
+    --ledger runs/live/LEDGER.jsonl --repo ../demo-repo \
+    --backend ollama --model qwen2.5-coder:7b --base-url http://127.0.0.1:11434/v1
+```
+
+**Small models need guard rails.** A 7B model on a plain CPU is a fair test of the floor,
+and it fails in ways a frontier model does not, so the factory constrains it at three points:
+
+- the Builder's prompt states the JSON tool protocol and the standard-library-only rule;
+- local calls send `response_format: {"type": "json_object"}` (Ollama and vLLM honour it),
+  so a drifting model cannot answer in prose — set `FACTORY_JSON_MODE=0` for a server that
+  rejects the field;
+- a reply cut off by the token limit, or a server that drops out, is reported back to the model
+  and retried; after three such failures the ticket ends `BLOCKED: model backend failed` instead
+  of crashing the seat or inventing a result.
+
+Give Ollama a context window large enough for the step history: `OLLAMA_CONTEXT_LENGTH=16384`
+(the default of 4096 truncates the prompt by about the tenth step of a ticket).
+
+**Measured, not promised.** With `qwen2.5-coder:7b` on six CPU cores and no GPU, the Builder
+seat merged stage S1 (slug generation) in 91 seconds, with the gate green in the worktree and in
+a clean checkout; it did so in three separate runs. Stage S2 (an in-memory store) it could not
+finish: the model never fixed its own import mistake, and the Executor stopped it at the step
+budget. The Board recorded `BLOCKED` with the reason. Ledger, gate JSON, transcript and the
+model's file are in [`docs/evidence/openweight/`](docs/evidence/openweight/).
+
 ### 6.4 The rest of the CLI
 
 ```bash
@@ -152,7 +184,7 @@ uv run python -m band_factory.cli gate --stage S1 \
     --acceptance "pytest -q -> 3 passed" --worktree ../wt-s1 --evidence runs/gates
 uv run python -m band_factory.cli replay runs/live/LEDGER.jsonl --markdown runs/live/RUN.md
 uv run python -m band_factory.cli offline --workdir runs/offline   # no network, whole factory
-uv run pytest -q                                                   # 128 tests, no network
+uv run pytest -q                                                   # 137 tests, no network
 ```
 
 ## 7. Why the parts are swappable
@@ -206,3 +238,7 @@ What this document will not claim: that every arbitrary request in the room is g
 merge. A stage whose test is impossible, or a model that cannot write the code, ends in FAILED or
 BLOCKED and says so in the room — that is the factory working, not the factory breaking. The
 gate, the Board and the Verifier's rules are the parts that never lie about it.
+
+The open-weight run is the plainest example: S1 merged, S2 blocked, nothing invented
+(`docs/evidence/openweight/`). A 7B model on a CPU is good at one small ticket and not good at
+everything; the factory says which is which.

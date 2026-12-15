@@ -192,6 +192,73 @@ def test_local_complete_reports_an_unreachable_server():
         raise AssertionError("expected PlanError")
 
 
+def _serve(replies: list[dict], seen: list[dict]):
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            payload = json.dumps({"choices": [replies.pop(0)]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}/v1"
+
+
+def test_local_complete_asks_for_json_only_replies(monkeypatch):
+    """Small open-weight models drift into prose; ask the server to constrain the reply."""
+    seen: list[dict] = []
+    server, base = _serve([{"message": {"content": '{"tool": "list"}'}, "finish_reason": "stop"}], seen)
+    try:
+        from band_factory.planner_llm import local_complete
+
+        complete = local_complete("m", base_url=base)
+        assert complete("hi") == '{"tool": "list"}'
+        assert seen[0]["response_format"] == {"type": "json_object"}
+        assert seen[0]["temperature"] == 0
+    finally:
+        server.shutdown()
+
+    # a server that rejects `response_format` can be served with the opt-out
+    plain: list[dict] = []
+    server2, base2 = _serve([{"message": {"content": "plain"}, "finish_reason": "stop"}], plain)
+    try:
+        from band_factory.planner_llm import local_complete
+
+        monkeypatch.setenv("FACTORY_JSON_MODE", "0")
+        assert local_complete("m", base_url=base2)("hi") == "plain"
+        assert "response_format" not in plain[0]
+    finally:
+        server2.shutdown()
+
+
+def test_local_complete_rejects_a_cut_off_reply(monkeypatch):
+    seen: list[dict] = []
+    server, base = _serve([{"message": {"content": '{"tool": "wri'}, "finish_reason": "length"}], seen)
+    try:
+        from band_factory.planner_llm import PlanError, local_complete
+
+        complete = local_complete("m", base_url=base, max_tokens=2000)
+        try:
+            complete("hi")
+        except PlanError as exc:
+            assert "ran out of tokens (2000)" in str(exc)
+        else:
+            raise AssertionError("a truncated reply must not pass as an answer")
+    finally:
+        server.shutdown()
+
+
 def test_default_complete_honours_the_open_weight_backend(monkeypatch):
     from band_factory import planner_llm
 

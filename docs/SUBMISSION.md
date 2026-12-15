@@ -43,6 +43,10 @@ The Builder uses a JSON tool protocol rather than a provider-specific tool API. 
 
 The offline floor runs with `--network none`. It replays recorded Builder outputs through the same worktree, gate, verifier and merge path. It provides a deterministic judgeable baseline when no model or outbound network is available.
 
+**One seat, one model.** Each seat process takes its own `--backend`, `--model` and `--base-url`. The live room runs the Builder on `qwen2.5-coder:7b` through Ollama on this machine's CPU (no GPU, no API key); the Conductor, Verifier and planner run on a hosted model.
+
+**Measured result, 15 December 2026 (CPU only, 6 cores).** The open-weight Builder merged stage S1 in 91 seconds, gate green in the stage worktree and in a clean checkout, in three separate runs. Stage S2 it could not finish; the Executor stopped it at the step budget and the Board recorded `BLOCKED` with the reason. Evidence: [`docs/evidence/openweight/`](evidence/openweight/). Small open-weight models drift into prose or write stubs over earlier code, so the Builder asks for JSON-only replies, keeps a larger token budget, and refuses a rewrite that shrinks an existing file by more than half until the model has read it. None of this guarantees success; it makes failure visible and honest.
+
 ## Clean-container command
 
 ```bash

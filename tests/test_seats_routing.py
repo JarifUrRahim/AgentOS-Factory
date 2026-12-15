@@ -91,3 +91,18 @@ def test_seen_survives_a_restart(tmp_path):
     reborn = Seen(path=path)
     assert reborn.fresh("m-1") is False
     assert reborn.fresh("m-2") is True
+
+
+def test_seat_backend_pins_one_seat(monkeypatch):
+    from band_factory import seats
+
+    env: dict[str, str] = {}
+    seats.apply_backend("local", "qwen2.5-coder:7b", "http://127.0.0.1:11434/v1", env)
+    assert env == {
+        "FACTORY_BACKEND": "local",
+        "FACTORY_MODEL": "qwen2.5-coder:7b",
+        "FACTORY_BASE_URL": "http://127.0.0.1:11434/v1",
+    }
+    env = {"FACTORY_BACKEND": "manus"}
+    seats.apply_backend(None, None, None, env)
+    assert env == {"FACTORY_BACKEND": "manus"}

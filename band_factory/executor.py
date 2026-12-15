@@ -48,9 +48,15 @@ Tools (reply with exactly one JSON object, nothing else):
   {"tool": "done",  "summary": "<one line>"}              finish: the work is committed next
 
 Rules:
-- Smallest change that makes the acceptance test pass, plus the test itself.
+- BEFORE writing anything, read every test file that covers your scope: the tests name the
+  exact functions, classes and constants you must provide.
+- Standard library only. Never install packages.
+- Smallest change that makes the acceptance test pass, plus the test itself. Keep each
+  file short: a complete reply is one JSON object of at most 4000 tokens.
 - Never weaken, skip or delete a test to get green.
 - Stay inside the files in scope unless a new file is required for the ticket.
+- Never write status, handoff, notes, report or README files: your report is the summary
+  line, not a file. Only source code and tests belong in the commit.
 - Run the acceptance command before you say done. Paste nothing, just run it.
 - If you are blocked, say done with a summary that starts with "BLOCKED:" and why.
 """
@@ -168,11 +174,22 @@ class Executor:
         last_signature: str | None = None
         repeats = 0
         parse_failures = 0
+        self._shrink_warned: set[str] = set()
 
         for n in range(1, self.max_steps + 1):
             prompt = self._prompt(ticket, transcript)
             try:
-                action = Action.parse(self.complete(prompt))
+                reply = self.complete(prompt)
+            except Exception as exc:  # unreachable server, token limit, provider error
+                parse_failures += 1
+                if parse_failures > 2:
+                    return ExecResult(ticket.stage, False, f"BLOCKED: model backend failed: {exc}",
+                                      steps, blocked=True)
+                transcript.append(f"[{n}] model: {str(exc)[:200]}. No reply was executed.")
+                steps.append(Step(n, "model", {}, transcript[-1]))
+                continue
+            try:
+                action = Action.parse(reply)
             except ExecError as exc:
                 parse_failures += 1
                 if parse_failures > 2:  # three chances, then the ticket is honestly blocked
@@ -193,6 +210,16 @@ class Executor:
                     ticket.stage, False, "BLOCKED: the model repeated the same action twice",
                     steps, blocked=True,
                 )
+            if repeats == 1 and action.tool == "write":
+                # An identical file rewrite after a failure changes nothing. One nudge,
+                # with the failing output in front of it; a second repeat is a block.
+                transcript.append(
+                    f"[{n}] note: you are writing the same file content again, so nothing "
+                    "changes. Read the failing test output above, find the exact assertion "
+                    "that fails, and change the code so it passes."
+                )
+                steps.append(Step(n, "note", {}, transcript[-1]))
+                continue
 
             if action.tool == "done":
                 summary = str(action.args.get("summary", "")).strip() or "done"
@@ -244,6 +271,16 @@ class Executor:
         if action.tool == "write":
             path = _safe_path(self.worktree, str(action.args.get("path", "")))
             content = str(action.args.get("content", ""))
+            # A small model's stub can clobber code an earlier stage merged. Refuse a
+            # rewrite that loses most of an existing file, once; a repeat is accepted.
+            if path.is_file():
+                old = path.read_text(encoding="utf-8", errors="replace")
+                key = str(path.relative_to(self.worktree))
+                if len(old) >= 200 and len(content) < len(old) / 2 and key not in self._shrink_warned:
+                    self._shrink_warned.add(key)
+                    return (f"NOT WRITTEN: this would replace a {len(old)}-char file with "
+                            f"{len(content)} chars. Earlier stages may depend on it. Read it "
+                            "first, keep its behaviour, and repeat the write only if you are sure.")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
             return f"wrote {len(content)} chars to {path.relative_to(self.worktree)}"
@@ -269,6 +306,12 @@ class Executor:
     def _prompt(self, ticket: Ticket, transcript: list[str]) -> str:
         tree = self._tree()
         history = "\n\n".join(transcript[-10:]) or "(nothing yet)"
+        has_read = any(
+            step.startswith("[") and "] read " in step.splitlines()[0] for step in transcript
+        )
+        nudge = "" if has_read else (
+            "\nYou have not read any file yet. Read the test files first.\n"
+        )
         return (
             f"{SYSTEM}\n\n"
             f"TICKET {ticket.stage} / attempt {ticket.attempt}\n"
@@ -278,6 +321,7 @@ class Executor:
             f"Do not: {ticket.do_not}\n\n"
             f"Worktree contents:\n{tree}\n\n"
             f"What you have done so far:\n{history}\n\n"
+            f"{nudge}"
             "Reply with exactly one JSON action."
         )
 

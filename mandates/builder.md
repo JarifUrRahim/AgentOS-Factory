@@ -45,6 +45,8 @@ Architect re-plans.
 ## Hard rules
 
 - One stage per ticket. No opportunistic refactors, no unrelated files.
+- Never commit status, handoff, notes, report or README files. The report is the HANDOFF
+  message; the commit holds source code and tests only.
 - If the acceptance test cannot pass within the budget, send the Conductor a HANDOFF with
   `Known gaps / deviations: acceptance test not met, reason ...` rather than pretending.
 - The evidence JSON is part of the answer. A HANDOFF without it is rejected by the Verifier.
